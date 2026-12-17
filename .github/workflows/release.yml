@@ -38,15 +38,27 @@ jobs:
       run: |
         echo "REPO_NAME_LC=${GITHUB_REPOSITORY,,}" >> ${GITHUB_ENV}
 
-    - name: Build and Push Docker image
+    - name: Build and Push API Docker image
       uses: docker/build-push-action@v6
       with:
         context: .
-        file: Dockerfile
+        file: Dockerfile.api
         push: true
         tags: |
-          ghcr.io/${{ env.REPO_NAME_LC }}/repo-intel:latest
-          ghcr.io/${{ env.REPO_NAME_LC }}/repo-intel:${{ github.ref_name }}
+          ghcr.io/${{ env.REPO_NAME_LC }}/aria-api:latest
+          ghcr.io/${{ env.REPO_NAME_LC }}/aria-api:${{ github.ref_name }}
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
+
+    - name: Build and Push Frontend Docker image
+      uses: docker/build-push-action@v6
+      with:
+        context: .
+        file: Dockerfile.frontend
+        push: true
+        tags: |
+          ghcr.io/${{ env.REPO_NAME_LC }}/aria-frontend:latest
+          ghcr.io/${{ env.REPO_NAME_LC }}/aria-frontend:${{ github.ref_name }}
         cache-from: type=gha
         cache-to: type=gha,mode=max
 

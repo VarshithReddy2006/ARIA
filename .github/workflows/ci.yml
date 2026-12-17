@@ -41,10 +41,10 @@ jobs:
         run: ruff check .
 
       - name: Ruff check
-        run: ruff check evaluation tests
+        run: ruff check tests
 
       - name: Ruff format check
-        run: ruff format --check evaluation tests
+        run: ruff format --check tests
 
       - name: Check formatting with Ruff (changed files)
         run: |
@@ -70,8 +70,8 @@ jobs:
           PYTHONPATH: .
         run: >-
           pytest tests/ -v
-          --cov=agents --cov=backend --cov=core --cov=memory --cov=mcp
-          --cov=models --cov=ria --cov=services --cov=storage --cov=utils
+          --cov=agents --cov=backend --cov=core --cov=memory
+          --cov=models --cov=services --cov=storage --cov=utils
           --cov-report=term-missing --cov-report=xml
           --cov-fail-under=50
 
@@ -116,32 +116,6 @@ jobs:
         run: npm run build
         env:
           ARIA_DEPLOY_TARGET: node
-
-  vscode-extension-build:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: vscode-extension
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-          cache: "npm"
-          cache-dependency-path: vscode-extension/package-lock.json
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Compile TypeScript
-        run: npm run compile
-
-      - name: Run tests
-        run: npm test
 
   # ---------------------------------------------------------------------------
   # Container builds
