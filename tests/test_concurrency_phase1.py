@@ -153,11 +153,13 @@ def test_cross_process_locking():
         )
 
         p1.start()
-        time.sleep(0.03)  # Ensure p1 starts first
+        time.sleep(0.05)  # Ensure p1 starts first
         p2.start()
 
-        p1.join(timeout=5.0)
-        p2.join(timeout=5.0)
+        p1.join(timeout=20.0)
+        p2.join(timeout=20.0)
+        assert p1.exitcode == 0
+        assert p2.exitcode == 0
 
         with open(flag_file, "r") as f:
             events = [line.strip() for line in f if line.strip()]

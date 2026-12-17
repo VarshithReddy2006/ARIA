@@ -51,7 +51,7 @@ class QdrantStore:
         prefer_grpc: bool = False,
         api_key: Optional[str] = None,
         timeout: Optional[float] = None,
-        vector_size: int = 384,
+        vector_size: Optional[int] = None,
     ) -> None:
         """Initializes the QdrantStore connection.
 
@@ -64,13 +64,27 @@ class QdrantStore:
             prefer_grpc: Whether to prefer gRPC over HTTP for vector operations.
             api_key: API key for remote Qdrant authentication.
             timeout: Network request timeout in seconds.
-            vector_size: Dimensionality of vector embeddings (default: 384 for BGE-small).
+            vector_size: Dimensionality of vector embeddings (auto-detected from settings if None).
         """
         if QdrantClient is None:
             raise ImportError(
                 "qdrant-client package is required to use QdrantStore. "
                 "Install it with 'pip install qdrant-client'."
             )
+
+        if vector_size is None:
+            try:
+                from core.config import settings
+
+                model_name = (settings.embedding_model or "").lower()
+                if "small" in model_name or "minilm" in model_name:
+                    vector_size = 384
+                elif "large" in model_name:
+                    vector_size = 1024
+                else:
+                    vector_size = 768
+            except Exception:
+                vector_size = 768
 
         self.persist_directory = persist_directory
         self.url = url

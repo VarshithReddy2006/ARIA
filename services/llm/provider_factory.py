@@ -106,7 +106,7 @@ class ProviderFactory:
 
         # Check per-request BYOK header overrides (never cached globally)
         try:
-            from backend.byok_context import (
+            from core.byok_context import (
                 get_byok_keys,
                 resolve_gemini_key,
                 resolve_llm_provider,
