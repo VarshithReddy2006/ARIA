@@ -27,9 +27,10 @@ Overview · Reading Path · Grounded Chat · Issue Mapping · PR Review · Impac
 
 **ARIA** is an AI-powered repository intelligence platform built on the **Repository Intelligence Architecture (RIA)**. Instead of treating source code as flat text chunks, ARIA parses repositories into **Abstract Syntax Trees (ASTs)**, builds **dependency, symbol, and knowledge graphs**, indexes code embeddings locally, and grounds every answer, issue map, PR review, and impact simulation in structural context.
 
-### Input Sources
+### Input Sources & Backend Setup
 - **GitHub URL** (`POST /api/v1/analyze`) — Public or private GitHub repositories (with optional `GITHUB_TOKEN` and branch targeting).
 - **ZIP Upload** (`POST /api/v1/analyze/upload`) — Upload any `.zip` codebase archive directly for extraction and indexing.
+- **Run Backend (BYOK & One-Click Docker)** — Paste your own `GITHUB_TOKEN`, `GEMINI_API_KEY`, and `DEEPSEEK_API_KEY` (NVIDIA NIM) directly in the landing page **Run Backend** modal (`localStorage` + per-request headers), or launch the local Docker backend in one click with **Run with Docker** (`POST /api/docker/start`) when Docker Desktop is running. Works seamlessly across both **Vercel** deployments and **local Docker** setups.
 
 ---
 
@@ -89,7 +90,7 @@ GitHub URL / ZIP Archive
 - **AST & Graph Engine**: `tree-sitter` (`0.21.x`) for Python/JS/TS parsing and `networkx` for dependency topology, centrality-ordered reading paths, and impact propagation.
 - **Local Embeddings**: `BAAI/bge-base-en-v1.5` (768d, configurable via `EMBEDDING_MODEL`) via `onnxruntime` (`int8` quantized by default, `pytorch` optional fallback) with `chromadb` (default) and `qdrant-client` support.
 - **LLM Failover**: Primary `gemini-3.1-flash-lite` via `google-genai`, with automatic circuit-breaker failover to `deepseek-ai/deepseek-v4-flash-0731` (and NVIDIA NIM fallback models).
-- **Frontend**: Astro 5 (`output: 'server'`) with `@astrojs/vercel` (default) and `@astrojs/node` (Docker) adapters, React 18, Tailwind CSS, React Flow + Dagre, and server-side API key proxying.
+- **Frontend**: Astro 5 (`output: 'server'`) with `@astrojs/vercel` (default) and `@astrojs/node` (Docker) adapters, React 18, Tailwind CSS, React Flow + Dagre, a 5-chapter WebGL pixel-cinematic constellation landing page, and server-side API key proxying.
 
 ---
 
@@ -161,9 +162,16 @@ pytest
 ```bash
 cd frontend
 npm run lint    # TypeScript type-check (tsc --noEmit)
-npm run test    # Node test runner (301 tests across 48 suites)
+npm run test    # Node test runner (232 tests across 37 suites)
 npm run build   # Astro production build
 ```
+
+### CI/CD
+- **[.github/workflows/ci.yml](.github/workflows/ci.yml)** — Runs on pushes and PRs to `main`:
+  - `backend-lint-and-test`: Ruff lint/format checks and `pytest` coverage gate (`agents`, `backend`, `core`, `memory`, `models`, `services`, `storage`, `utils`).
+  - `frontend-build`: TypeScript check (`npm run lint`), Node test runner (`npm test`), Vercel build, and standalone Node Docker build (`ARIA_DEPLOY_TARGET=node`).
+  - `container-build`: Builds `Dockerfile.api` and `Dockerfile.frontend` via Docker Buildx and validates `docker-compose.yml`.
+- **[.github/workflows/release.yml](.github/workflows/release.yml)** — Runs on `v*` tags to build/push `aria-api` and `aria-frontend` images to GHCR and publish a GitHub Release.
 
 ---
 

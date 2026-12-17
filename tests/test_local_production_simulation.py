@@ -27,10 +27,7 @@ from backend.routers.repositories import (
 from backend.worker import AnalysisWorker
 from core.concurrency import repository_lock, write_json_atomic
 from core.job_state import JobStatus
-from infrastructure.job_executor import (
-    AzureJobExecutor,
-    MemoryQueueBackend,
-)
+from infrastructure.job_executor import MemoryQueueBackend
 
 
 @pytest.fixture(scope="module")

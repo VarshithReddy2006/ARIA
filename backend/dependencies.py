@@ -18,8 +18,6 @@ import sys
 import threading
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Type
 
-from fastapi import Request
-
 from backend.settings import settings
 from storage import JsonSnapshotStore
 

@@ -33,6 +33,7 @@ from typing import Any, Dict, List, Optional
 from collections import defaultdict, OrderedDict
 
 from .retrieval_cache import retrieval_cache
+from .retrieval_timer import RetrievalTimer
 
 
 def _read_repo_file_chunks_from_disk(
@@ -116,7 +117,6 @@ def _read_repo_file_chunks_from_disk(
     except Exception as exc:
         logger.debug("Disk fallback failed for %s (%s): %s", rel_file_path, repo_name, exc)
         return []
-from .retrieval_timer import RetrievalTimer
 
 logger = logging.getLogger(__name__)
 
