@@ -4,9 +4,6 @@ import pytest
 from unittest.mock import patch, MagicMock, AsyncMock
 from services.symbol_service import SymbolService
 from services.architecture_service import ArchitectureService
-from services.call_graph_service import CallGraphService
-from services.git_history_service import GitHistoryService
-from services.api_surface_service import APISurfaceService
 from services.github_service import GitHubService, RepositoryNotFoundError
 from services.embedding_service import EmbeddingService
 from services.llm.gemini_provider import GeminiProvider
@@ -17,9 +14,6 @@ def test_schema_versions_public():
     services = [
         SymbolService,
         ArchitectureService,
-        CallGraphService,
-        GitHistoryService,
-        APISurfaceService,
     ]
     for s_cls in services:
         # Check classmethod

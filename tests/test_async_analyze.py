@@ -140,22 +140,11 @@ def test_execute_repository_analysis_invokes_callback(tmp_path):
             return_value={},
         ),
         patch(
-            "backend.routers.repositories.call_graph_service.build",
-            return_value=iter([]),
-        ),
-        patch(
-            "backend.routers.repositories.api_surface_service.build",
-            return_value=iter([]),
-        ),
-        patch(
             "backend.routers.repositories.generate_architecture_summary",
             return_value=MagicMock(model_dump=lambda: {}),
         ),
         patch("backend.routers.repositories.snapshot_store.save"),
         patch("backend.routers.repositories.persist_analysis_store_sync"),
-        patch(
-            "backend.routers.repositories.engineering_memory_service.create_snapshot"
-        ),
     ):
         result = execute_repository_analysis(
             repo_url=repo_url,

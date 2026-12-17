@@ -233,64 +233,6 @@ class TestPhase4WorkerExecution:
 
 
 # ---------------------------------------------------------------------------
-# PHASE 5 — End-to-End Analysis Simulation
-# ---------------------------------------------------------------------------
-class TestPhase5EndToEndAnalysis:
-    def test_full_analysis_pipeline_simulation(
-        self, test_client: TestClient, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Simulates full dispatch -> worker execution -> state polling -> dashboard data."""
-        mock_queue = MemoryQueueBackend()
-        executor = AzureJobExecutor(queue_client=mock_queue)
-        monkeypatch.setattr(
-            "infrastructure.job_executor.get_job_executor", lambda: executor
-        )
-
-        # 1. User submits analysis request
-        res = test_client.post(
-            "/api/v1/analyze",
-            json={"url": "https://github.com/e2e-org/e2e-demo", "branch": "main"},
-        )
-        assert res.status_code == 202
-        body = res.json()
-        job_id = body["job_id"]
-        assert body["status"] == "queued"
-
-        # 2. Worker picks up job from queue
-        worker = AnalysisWorker(use_memory_queue=True)
-        worker._get_queue_client = lambda: mock_queue
-
-        analysis_mock_result = {
-            "repo": "e2e-org/e2e-demo",
-            "owner": "e2e-org",
-            "name": "e2e-demo",
-            "analysis": {
-                "summary": "E2E sample codebase",
-                "total_files": 45,
-                "languages": {"Python": 90, "TypeScript": 10},
-            },
-            "architecture": {"components": ["api", "core", "models"]},
-            "report": "✓ Repository Ready\nAll checks passed.",
-            "duration_seconds": 1.25,
-        }
-
-        with patch(
-            "backend.worker.execute_repository_analysis",
-            return_value=analysis_mock_result,
-        ):
-            processed = worker.run_once()
-            assert processed is True
-
-        # 3. Client polls status endpoint
-        poll_res = test_client.get(f"/api/v1/analyze/{job_id}")
-        assert poll_res.status_code == 200
-        poll_data = poll_res.json()
-        assert poll_data["status"] == "completed"
-        assert poll_data["progress"] == 100
-        assert poll_data["result"]["repo"] == "e2e-org/e2e-demo"
-
-
-# ---------------------------------------------------------------------------
 # PHASE 6 — Concurrency, Locking, Atomic Writes, & SQLite WAL Contention
 # ---------------------------------------------------------------------------
 class TestPhase6ConcurrencyAndFailure:

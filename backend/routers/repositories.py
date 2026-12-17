@@ -14,17 +14,18 @@ import asyncio
 import json
 import logging
 import os
+import re
 import sys
 import time
 import uuid
+import zipfile
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from utils.memory_tracker import MemoryTracker, get_current_rss_mb
-from utils.subprocess_runner import SHORT_GIT_TIMEOUT, run_safe_command
 
-from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from pydantic import BaseModel, Field, model_validator
 
 # Performance instrumentation
 from backend.metrics.performance import StageTimer
@@ -42,10 +43,6 @@ from backend.dependencies import (
     get_symbol_service,
     get_snapshot_store,
     get_repository_twin_builder,
-    get_engineering_memory_service,
-    get_call_graph_service,
-    get_api_surface_service,
-    get_report_composer,
     get_dead_code_service,
 )
 from models.schemas import RepositoryAnalysis
@@ -92,14 +89,6 @@ snapshot_store = _ReloadSafeDependency("snapshot_store", get_snapshot_store)
 repository_twin_builder = _ReloadSafeDependency(
     "repository_twin_builder", get_repository_twin_builder
 )
-engineering_memory_service = _ReloadSafeDependency(
-    "engineering_memory_service", get_engineering_memory_service
-)
-call_graph_service = _ReloadSafeDependency("call_graph_service", get_call_graph_service)
-api_surface_service = _ReloadSafeDependency(
-    "api_surface_service", get_api_surface_service
-)
-report_composer = _ReloadSafeDependency("report_composer", get_report_composer)
 dead_code_service = _ReloadSafeDependency("dead_code_service", get_dead_code_service)
 
 
@@ -258,6 +247,12 @@ class AnalyzeRequest(BaseModel):
         "deepseek-ai/deepseek-v4-flash", description="LLM model variant to use"
     )
     force_rebuild: bool = Field(False, description="Force full rebuild of all indexes")
+
+    @model_validator(mode="after")
+    def _validate_source(self) -> "AnalyzeRequest":
+        if not self.url or not self.url.strip():
+            raise ValueError("'url' must be provided.")
+        return self
 
 
 class IndexRequest(BaseModel):
@@ -634,13 +629,20 @@ def emit_phase_telemetry(
 # ---------------------------------------------------------------------------
 # Core Analysis Pipeline Execution
 # ---------------------------------------------------------------------------
+def _sanitize_local_repo_name(raw_name: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "-", (raw_name or "").strip()).strip("-.")
+    return cleaned or f"project-{uuid.uuid4().hex[:6]}"
+
+
 def execute_repository_analysis(
-    repo_url: str,
+    repo_url: str = "",
     branch: Optional[str] = "main",
     force_rebuild: bool = False,
     progress_callback: Any = None,
     request_id: Optional[str] = None,
     job_id: Optional[str] = None,
+    local_path: Optional[str] = None,
+    repo_name_override: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Execute the complete repository analysis pipeline synchronously.
 
@@ -658,12 +660,25 @@ def execute_repository_analysis(
     from core.concurrency import repository_lock
     from core.repository_target import AnalysisTarget
 
-    repo_url = repo_url.strip()
-    target = AnalysisTarget.from_url_and_branch(repo_url, branch)
-    repo_name = target.repo_id
-    owner = target.owner
-    name = target.repo
-    branch = target.ref
+    if local_path:
+        resolved_local = os.path.abspath(local_path.strip())
+        if not os.path.isdir(resolved_local):
+            raise FileNotFoundError(f"Local repository directory not found: {resolved_local}")
+        owner = "local"
+        name = _sanitize_local_repo_name(
+            repo_name_override or os.path.basename(os.path.normpath(resolved_local))
+        )
+        repo_name = f"{owner}/{name}"
+        branch = "local"
+        repo_url = repo_url or f"local://{resolved_local}"
+        local_path = resolved_local
+    else:
+        repo_url = repo_url.strip()
+        target = AnalysisTarget.from_url_and_branch(repo_url, branch)
+        repo_name = target.repo_id
+        owner = target.owner
+        name = target.repo
+        branch = target.ref
 
     timer = PipelineTimer()
     mem_tracker = MemoryTracker(repo_name=repo_name, logger_instance=logger)
@@ -721,18 +736,22 @@ def execute_repository_analysis(
 
     # ── 1. Cloning & Acquisition (01 CLONE) ──────────────────────────────────
     mem_tracker.log_phase("before_clone")
-    _emit("clone", "cloning", "Cloning repository from GitHub...", progress=5)
-    clone_perf_start = performance_collector.start("Clone")
-    timer.start("Clone")
-    try:
-        with repository_lock(repo_name, branch=branch):
-            local_path = github_service.clone_repository(repo_url, branch)
+    if local_path:
+        _emit("clone", "cloned", "✓ Using local repository directory", progress=15)
         successful_phases.append("clone")
-    finally:
-        timer.stop("Clone")
-        performance_collector.stop("Clone", clone_perf_start)
-    mem_tracker.log_phase("after_clone", local_path=local_path)
-    _emit("clone", "cloned", "✓ Repository cloned successfully", progress=15)
+    else:
+        _emit("clone", "cloning", "Cloning repository from GitHub...", progress=5)
+        clone_perf_start = performance_collector.start("Clone")
+        timer.start("Clone")
+        try:
+            with repository_lock(repo_name, branch=branch):
+                local_path = github_service.clone_repository(repo_url, branch)
+            successful_phases.append("clone")
+        finally:
+            timer.stop("Clone")
+            performance_collector.stop("Clone", clone_perf_start)
+        mem_tracker.log_phase("after_clone", local_path=local_path)
+        _emit("clone", "cloned", "✓ Repository cloned successfully", progress=15)
 
     # ── 2. Detecting & Extracting (02 DETECT) ─────────────────────────────────
     _emit("detect", "detecting", "Detecting languages and frameworks...", progress=20)
@@ -1125,16 +1144,36 @@ def execute_repository_analysis(
         version_staged = False
 
         try:
-            # ── Phase 1: Collect all chunks ────────────────────────────────
+            # ── Phase 1: Collect chunks up to a size-independent budget ──
+            max_embed_chunks = int(os.environ.get("ARIA_MAX_EMBED_CHUNKS", "1500"))
             timer.start("Chunk")
-            all_chunks_full = []
+            primary_chunks = []
+            secondary_chunks = []
             for f in _get_source_files_stream(local_path):
+                rel_lower = f["path"].lower()
+                is_secondary = (
+                    "/test" in rel_lower
+                    or "tests/" in rel_lower
+                    or "__tests__" in rel_lower
+                    or rel_lower.endswith(".md")
+                    or "fixture" in rel_lower
+                    or "mock" in rel_lower
+                )
+                if is_secondary and len(primary_chunks) >= max_embed_chunks:
+                    continue
                 file_chunks = chunker.chunk_file(f["path"], f["content"])
                 if not file_chunks:
                     continue
-                mem_tracker.record_chunk(len(file_chunks))
-                all_chunks_full.extend(file_chunks)
+                if is_secondary:
+                    if len(primary_chunks) + len(secondary_chunks) < max_embed_chunks:
+                        secondary_chunks.extend(file_chunks)
+                else:
+                    primary_chunks.extend(file_chunks)
+                    if len(primary_chunks) >= max_embed_chunks:
+                        break
 
+            all_chunks_full = (primary_chunks + secondary_chunks)[:max_embed_chunks]
+            mem_tracker.record_chunk(len(all_chunks_full))
             total_chunks_full = len(all_chunks_full)
             timer.stop("Chunk")
             mem_tracker.log_phase("before_first_embedding_batch")
@@ -1235,9 +1274,10 @@ def execute_repository_analysis(
 
             # ── Phase 3: Batch vector-store writes ─────────────────────────
             timer.start("Chroma")
+            vs_batch_size = max(batch_size, 512)
             batch_idx = 0
-            for vs_start in range(0, total_chunks_full, batch_size):
-                vs_end = min(vs_start + batch_size, total_chunks_full)
+            for vs_start in range(0, total_chunks_full, vs_batch_size):
+                vs_end = min(vs_start + vs_batch_size, total_chunks_full)
                 chunk_batch = all_chunks_full[vs_start:vs_end]
                 emb_batch = all_embeddings_full[vs_start:vs_end]
                 batch_idx += 1
@@ -1348,44 +1388,6 @@ def execute_repository_analysis(
         phase_errors["dependency_graph"] = str(exc_dep)
         logger.warning("Dependency graph build failed for %s: %s", repo_name, exc_dep)
 
-    # Call Graph, API Surface
-    _emit("index", "building_call", "Building Call Graph", progress=75)
-    from core.repository_context import RepositoryContext
-
-    context = RepositoryContext(repo_name, repo_path=local_path)
-
-    try:
-        if is_incremental:
-            call_gen = call_graph_service.build_partial(
-                repo_name, changed_files, context=context
-            )
-        else:
-            call_gen = call_graph_service.build_full(repo_name, context=context)
-        if hasattr(call_gen, "__iter__"):
-            list(call_gen)
-        successful_phases.append("call_graph")
-        logger.info("Successfully generated call graph for %s", repo_name)
-    except Exception as exc_call:
-        failed_phases.append("call_graph")
-        phase_errors["call_graph"] = str(exc_call)
-        logger.warning("Call graph build skipped for %s: %s", repo_name, exc_call)
-
-    _emit("index", "building_api", "Computing API Surface", progress=80)
-    try:
-        if is_incremental:
-            api_gen = api_surface_service.build_partial(
-                repo_name, changed_files, context=context
-            )
-        else:
-            api_gen = api_surface_service.build_full(repo_name, context=context)
-        if hasattr(api_gen, "__iter__"):
-            list(api_gen)
-        successful_phases.append("api_surface")
-        logger.info("Successfully generated API surface for %s", repo_name)
-    except Exception as exc_api:
-        failed_phases.append("api_surface")
-        phase_errors["api_surface"] = str(exc_api)
-        logger.warning("API surface build skipped for %s: %s", repo_name, exc_api)
     timer.stop("Graphs")
     mem_tracker.log_phase("after_architecture_analysis")
 
@@ -1496,61 +1498,6 @@ def execute_repository_analysis(
             exc_info=True,
         )
         raise
-
-    commit_sha = "unknown"
-    if local_path and os.path.exists(os.path.join(local_path, ".git")):
-        try:
-            res_sha = run_safe_command(
-                ["git", "rev-parse", "HEAD"],
-                cwd=local_path,
-                timeout=SHORT_GIT_TIMEOUT,
-                check=True,
-            )
-            commit_sha = res_sha.stdout.strip()
-        except Exception as exc_git:
-            logger.warning("Failed to resolve commit SHA: %s", exc_git)
-            commit_sha = repo_hash
-    else:
-        commit_sha = repo_hash
-
-    try:
-        twin = repository_twin_builder.build_twin(repo_name)
-        engineering_memory_service.create_snapshot(
-            repo_name,
-            commit_sha,
-            branch,
-            twin.model_dump(),
-            change_set,
-        )
-        successful_phases.append("engineering_memory")
-        logger.info(
-            "Successfully recorded Engineering Memory Snapshot for commit %s",
-            commit_sha,
-        )
-    except Exception as exc_memory:
-        failed_phases.append("engineering_memory")
-        phase_errors["engineering_memory"] = str(exc_memory)
-        logger.error("Failed to create memory snapshot: %s", exc_memory, exc_info=True)
-
-    try:
-        dead_code_service.analyze_dead_code(owner, name)
-        successful_phases.append("dead_code")
-        logger.info("Successfully generated dead code analysis for %s", repo_name)
-    except Exception as exc_dc:
-        failed_phases.append("dead_code")
-        phase_errors["dead_code"] = str(exc_dc)
-        logger.warning("Dead code analysis skipped for %s: %s", repo_name, exc_dc)
-
-    try:
-        report_composer.compose_report(repo_name)
-        successful_phases.append("health_report")
-        logger.info("Successfully generated health report for %s", repo_name)
-    except Exception as exc_rep:
-        failed_phases.append("health_report")
-        phase_errors["health_report"] = str(exc_rep)
-        logger.warning(
-            "Health report generation skipped for %s: %s", repo_name, exc_rep
-        )
 
     timer.stop("Report")
     mem_tracker.log_phase("after_report_generation")
@@ -1684,30 +1631,27 @@ def find_active_job_for_target(
 # ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
-@router.post("/analyze", status_code=202)
-async def analyze_repository(request: AnalyzeRequest):
-    """Trigger asynchronous background repository analysis and return job_id immediately."""
+def _queue_analysis_job(
+    *,
+    target_key: str,
+    safe_ref_dir: str,
+    owner: str,
+    name: str,
+    repo_name: str,
+    repo_url: str,
+    branch: str,
+    force_rebuild: bool,
+    local_path: Optional[str] = None,
+    repo_name_override: Optional[str] = None,
+) -> Any:
+    """Deduplicate and enqueue an asynchronous repository analysis job."""
     from core.concurrency import interprocess_file_lock
-    from core.repository_target import (
-        AnalysisTarget,
-        get_repository_lock_path,
-    )
+    from core.repository_target import get_repository_lock_path
 
-    repo_url = request.url.strip()
-    target = AnalysisTarget.from_url_and_branch(repo_url, request.branch)
-    target_key = target.target_key
-    owner = target.owner
-    name = target.repo
-    repo_name = target.repo_id
-    branch = target.ref
-
-    claim_lock = get_repository_lock_path(
-        repo_name, branch=f"claim_{target.safe_ref_dir}"
-    )
+    claim_lock = get_repository_lock_path(repo_name, branch=f"claim_{safe_ref_dir}")
 
     with interprocess_file_lock(claim_lock, timeout=15.0):
-        # 1. Deduplication check if force_rebuild is False
-        if not request.force_rebuild:
+        if not force_rebuild:
             active_job = find_active_job_for_target(target_key, repo_url, branch)
             if active_job:
                 existing_id = active_job.get("job_id")
@@ -1775,8 +1719,10 @@ async def analyze_repository(request: AnalyzeRequest):
                 job_id=job_id,
                 repo_url=repo_url,
                 branch=branch,
-                force_rebuild=request.force_rebuild,
+                force_rebuild=force_rebuild,
                 request_id=request_id,
+                local_path=local_path,
+                repo_name_override=repo_name_override,
             )
         except Exception as exc:
             logger.exception(
@@ -1793,43 +1739,112 @@ async def analyze_repository(request: AnalyzeRequest):
             set_job_state(job_id, curr_state)
             raise HTTPException(
                 status_code=503,
-                detail="Analysis worker is currently unavailable.",
-            )
+                detail="Analysis service unavailable: failed to queue job",
+            ) from exc
 
         if not dispatched:
-            logger.error(
-                "Analysis executor %s rejected dispatch for job %s (%s)",
-                executor_name,
-                job_id,
-                repo_name,
-            )
             curr_state = get_job_state(job_id) or initial_state
             curr_state["status"] = "failed"
-            curr_state["message"] = "Failed to queue analysis job"
-            curr_state["error"] = format_analysis_error(
-                RuntimeError("Analysis worker rejected or failed to queue job")
-            )
+            curr_state["message"] = "Analysis job could not be queued"
+            curr_state["error"] = "Job executor rejected dispatch"
             set_job_state(job_id, curr_state)
             raise HTTPException(
                 status_code=503,
-                detail="Analysis worker is currently unavailable.",
+                detail="Analysis service unavailable: job dispatch rejected",
             )
 
-        from fastapi.responses import JSONResponse
+    return {
+        "job_id": job_id,
+        "status": "queued",
+        "request_id": request_id,
+        "repo": {
+            "owner": owner,
+            "name": name,
+            "full_name": repo_name,
+        },
+    }
 
-        return JSONResponse(
-            status_code=202,
-            content={
-                "job_id": job_id,
-                "status": "queued",
-                "request_id": request_id,
-                "repo": {
-                    "owner": owner,
-                    "name": name,
-                    "full_name": repo_name,
-                },
-            },
-        )
+
+@router.post("/analyze", status_code=202)
+async def analyze_repository(request: AnalyzeRequest):
+    """Trigger asynchronous background repository analysis from a GitHub URL."""
+    from core.repository_target import AnalysisTarget
+
+    repo_url = request.url.strip()
+    target = AnalysisTarget.from_url_and_branch(repo_url, request.branch)
+    return _queue_analysis_job(
+        target_key=target.target_key,
+        safe_ref_dir=target.safe_ref_dir,
+        owner=target.owner,
+        name=target.repo,
+        repo_name=target.repo_id,
+        repo_url=repo_url,
+        branch=target.ref,
+        force_rebuild=request.force_rebuild,
+    )
+
+
+@router.post("/analyze/upload", status_code=202)
+async def analyze_uploaded_zip(
+    file: UploadFile = File(...),
+    force_rebuild: bool = Form(False),
+):
+    """Accept a .zip archive of a codebase, extract it safely, and start analysis."""
+    from core.config import settings
+
+    filename = file.filename or "uploaded-project.zip"
+    if not filename.lower().endswith(".zip"):
+        raise HTTPException(status_code=400, detail="Only .zip archives are supported.")
+
+    base_name = _sanitize_local_repo_name(os.path.splitext(os.path.basename(filename))[0])
+    uploads_root = os.path.join(settings.cloned_repos_path, "uploads")
+    os.makedirs(uploads_root, exist_ok=True)
+    extract_dir = os.path.join(uploads_root, f"{base_name}_{uuid.uuid4().hex[:8]}")
+    os.makedirs(extract_dir, exist_ok=True)
+    zip_temp_path = os.path.join(uploads_root, f"{base_name}_{uuid.uuid4().hex[:8]}.zip")
+
+    try:
+        with open(zip_temp_path, "wb") as out_fh:
+            while chunk := await file.read(1024 * 1024):
+                out_fh.write(chunk)
+
+        real_extract_root = os.path.realpath(extract_dir)
+        with zipfile.ZipFile(zip_temp_path, "r") as zf:
+            for member in zf.infolist():
+                member_path = os.path.realpath(os.path.join(real_extract_root, member.filename))
+                if not member_path.startswith(real_extract_root + os.sep) and member_path != real_extract_root:
+                    raise HTTPException(
+                        status_code=400, detail="Unsafe path detected inside zip archive."
+                    )
+            zf.extractall(real_extract_root)
+    except HTTPException:
+        raise
+    except zipfile.BadZipFile as exc:
+        raise HTTPException(status_code=400, detail="Invalid or corrupted .zip archive.") from exc
+    finally:
+        if os.path.isfile(zip_temp_path):
+            os.remove(zip_temp_path)
+
+    # Unwrap single top-level directory if present (e.g. GitHub/macOS zip exports)
+    entries = [e for e in os.listdir(extract_dir) if e != "__MACOSX"]
+    final_local_path = extract_dir
+    if len(entries) == 1 and os.path.isdir(os.path.join(extract_dir, entries[0])):
+        final_local_path = os.path.join(extract_dir, entries[0])
+
+    owner = "local"
+    repo_name = f"{owner}/{base_name}"
+    return _queue_analysis_job(
+        target_key=f"local:{base_name}@local",
+        safe_ref_dir="local",
+        owner=owner,
+        name=base_name,
+        repo_name=repo_name,
+        repo_url=f"local://{final_local_path}",
+        branch="local",
+        force_rebuild=force_rebuild,
+        local_path=final_local_path,
+        repo_name_override=base_name,
+    )
 
 
 @router.get("/analyze/{job_id}")

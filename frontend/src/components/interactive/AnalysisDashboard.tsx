@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback, Suspense, lazy } from 'react';
 import { apiUrl, extractErrorMessage } from '../../lib/api';
-import FileTree from './FileTree';
-import { useRepoHealth, type CentralityHub } from './RepoHero';
+import { type CentralityHub } from './RepoHero';
 import { RepositoryOverview } from './RepositoryOverview';
 import { Reveal } from '../ui/Reveal';
 import { FilePath } from '../ui/FilePath';
@@ -26,14 +25,7 @@ const IssueMapper = lazy(() => import('./IssueMapper'));
 const ChatInterface = lazy(() => import('./ChatInterface'));
 const ReadingOrderTimeline = lazy(() => import('./ReadingOrderTimeline').then((m) => ({ default: m.ReadingOrderTimeline })));
 const PRIntelligence = lazy(() => import('./PRIntelligence'));
-const ArchitectureDrift = lazy(() => import('./ArchitectureDrift').then((m) => ({ default: m.ArchitectureDrift })));
-const DeadCodeAnalyzer = lazy(() => import('./DeadCodeAnalyzer').then((m) => ({ default: m.DeadCodeAnalyzer })));
-const GitHistoryAnalyzer = lazy(() => import('./GitHistoryAnalyzer').then((m) => ({ default: m.GitHistoryAnalyzer })));
-const CallGraphAnalyzer = lazy(() => import('./CallGraphAnalyzer').then((m) => ({ default: m.CallGraphAnalyzer })));
-const APISurfaceAnalyzer = lazy(() => import('./APISurfaceAnalyzer').then((m) => ({ default: m.APISurfaceAnalyzer })));
-const ReportPanel = lazy(() => import('./ReportPanel'));
 const ImpactAnalysisWorkspace = lazy(() => import('./ImpactAnalysisWorkspace'));
-import { InteractiveDependencyGraph } from './graph/InteractiveDependencyGraph';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -64,31 +56,22 @@ interface DashboardProps {
 
 type TabId =
   | 'analysis' | 'reading_path' | 'chat'
-  | 'graph' | 'call_graph' | 'api_surface'
-  | 'report' | 'dead_code' | 'issues'
-  | 'git_history' | 'pr_intelligence' | 'architecture_drift' | 'impact_analysis';
+  | 'issues'
+  | 'pr_intelligence' | 'impact_analysis';
 
 const TABS: TabItem<TabId>[] = [
   // ── Understand ──
   { id: 'analysis',           label: 'Overview',      icon: Layers,          group: 'Understand' },
   { id: 'reading_path',       label: 'Reading Path',  icon: BookOpen,        group: 'Understand' },
   { id: 'chat',               label: 'Chat',          icon: MessageSquareCode, group: 'Understand' },
-  // ── Structure ──
-  { id: 'graph',              label: 'File Graph',    icon: Code2,           group: 'Structure' },
-  { id: 'call_graph',         label: 'Call Graph',    icon: Workflow,        group: 'Structure' },
-  { id: 'api_surface',        label: 'API Surface',   icon: Globe,           group: 'Structure' },
   // ── Quality & Reliability ──
-  { id: 'report',             label: 'Health Report', icon: FileText,        group: 'Quality & Reliability' },
-  { id: 'dead_code',          label: 'Dead Code',     icon: Trash2,          group: 'Quality & Reliability' },
   { id: 'issues',             label: 'Issues',        icon: Cpu,             group: 'Quality & Reliability' },
   // ── History & Change ──
-  { id: 'git_history',        label: 'Git History',   icon: GitCommit,       group: 'History & Change' },
-  { id: 'pr_intelligence',    label: 'PR Risk',       icon: GitPullRequest,  group: 'History & Change' },
-  { id: 'architecture_drift', label: 'PR Drift',      icon: GitCompare,      group: 'History & Change' },
+  { id: 'pr_intelligence',    label: 'PR Review',     icon: GitPullRequest,  group: 'History & Change' },
   { id: 'impact_analysis',    label: 'Impact',        icon: Target,          group: 'History & Change' },
 ];
 
-const PRIMARY_TAB_IDS = new Set<TabId>(['analysis', 'reading_path', 'chat', 'graph', 'call_graph', 'api_surface']);
+const PRIMARY_TAB_IDS = new Set<TabId>(['analysis', 'reading_path', 'chat']);
 
 function countFiles(structure: Record<string, string[]>): number {
   return Object.values(structure || {}).reduce((sum, arr) => sum + (arr ? arr.length : 0), 0);
@@ -117,17 +100,12 @@ function resolveInitialFile(): string | null {
 }
 
 /** Syncs the active tab (and optional deep-linked file) into the URL without a page reload. */
-function syncTabToUrl(tab: TabId, file?: string | null) {
+function syncTabToUrl(tab: TabId, _file?: string | null) {
   if (typeof window === 'undefined') return;
   const url = new URL(window.location.href);
   url.searchParams.set('tab', tab);
-  if (tab === 'graph' && file) {
-    url.searchParams.set('file', file);
-    url.searchParams.delete('focus');
-  } else if (tab !== 'graph') {
-    url.searchParams.delete('file');
-    url.searchParams.delete('focus');
-  }
+  url.searchParams.delete('file');
+  url.searchParams.delete('focus');
   window.history.replaceState({}, '', url.toString());
 }
 
@@ -158,6 +136,8 @@ export const AnalysisDashboard: React.FC<DashboardProps> = ({ repoParam }) => {
   const [paletteOpen, setPaletteOpen] = useState(false);
   /** Question handed to the Chat tab from another panel. */
   const [pendingChatPrompt, setPendingChatPrompt] = useState<{ text: string; token: number } | null>(null);
+  /** Change description handed to the Impact tab from another panel. */
+  const [pendingImpactPrompt, setPendingImpactPrompt] = useState<{ text: string; token: number } | null>(null);
   /** Node the File Graph tab should focus on. */
   const [graphFocus, setGraphFocus] = useState<{ path: string; token: number } | null>(() => {
     const initialFile = resolveInitialFile();
@@ -171,8 +151,6 @@ export const AnalysisDashboard: React.FC<DashboardProps> = ({ repoParam }) => {
     const parts = repoName.split('/');
     return [parts[0] || 'unknown', parts[1] || 'repo'];
   }, [repoName]);
-
-  const { health, state: healthState } = useRepoHealth(owner, repoSlug);
 
   const circularDependencies = useMemo(() => {
     if (!data || !data.architecture || !data.architecture.relationships) return [];
@@ -261,7 +239,7 @@ export const AnalysisDashboard: React.FC<DashboardProps> = ({ repoParam }) => {
   const handleTabChange = (tab: TabId, file?: string | null) => {
     setActiveTab(tab);
     setMountedTabs(prev => new Set([...prev, tab]));
-    syncTabToUrl(tab, file !== undefined ? file : (tab === 'graph' ? selectedFile : null));
+    syncTabToUrl(tab, file ?? null);
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('aria-tab-changed', { detail: { tab } }));
     }
@@ -307,23 +285,6 @@ export const AnalysisDashboard: React.FC<DashboardProps> = ({ repoParam }) => {
 
   const handleFileTreeSelect = (filePath: string) => {
     setSelectedFile(filePath);
-    if (activeTab === 'graph') {
-      setGraphFocus({ path: filePath, token: Date.now() });
-      syncTabToUrl('graph', filePath);
-    }
-  };
-
-  /** Focuses the File Graph tab on a file's dependency neighbourhood. */
-  const handleViewInGraph = (filePath: string) => {
-    setSelectedFile(filePath);
-    setGraphFocus({ path: filePath, token: Date.now() });
-    handleTabChange('graph', filePath);
-  };
-
-  /** Focuses the Call Graph tab on a file. */
-  const handleViewInCallGraph = (filePath: string) => {
-    setSelectedFile(filePath);
-    handleTabChange('call_graph', filePath);
   };
 
   const commandItems = useMemo<CommandItem[]>(() => {
@@ -386,7 +347,7 @@ export const AnalysisDashboard: React.FC<DashboardProps> = ({ repoParam }) => {
         group: 'Components',
         icon: COMMAND_ICONS.component,
         keywords: `component module architecture ${name}`,
-        run: () => handleTabChange('graph'),
+        run: () => handleTabChange('analysis'),
       });
     });
 
@@ -462,12 +423,19 @@ export const AnalysisDashboard: React.FC<DashboardProps> = ({ repoParam }) => {
       const targetPath = customEvent.detail?.file || customEvent.detail?.path;
       if (targetPath) {
         setSelectedFile(targetPath);
-        setGraphFocus({ path: targetPath, token: Date.now() });
       }
-      handleTabChange('graph', targetPath);
+      handleTabChange('analysis', targetPath);
     };
 
-    const handleOpenImpact = () => {
+    const handleOpenImpact = (e: Event) => {
+      const customEvent = e as CustomEvent<{ query?: string; file?: string; path?: string }>;
+      const targetFile = customEvent.detail?.file || customEvent.detail?.path;
+      const text =
+        customEvent.detail?.query?.trim() ||
+        (targetFile ? `Refactor and assess downstream impact of ${targetFile}` : '');
+      if (text) {
+        setPendingImpactPrompt({ text, token: Date.now() });
+      }
       handleTabChange('impact_analysis');
     };
 
@@ -659,13 +627,6 @@ export const AnalysisDashboard: React.FC<DashboardProps> = ({ repoParam }) => {
         scopeLabel={repoName}
       />
 
-      {/* ── SECONDARY INSTRUMENT SUB-RAIL (Only rendered when exploring secondary tools) ── */}
-      {!PRIMARY_TAB_IDS.has(activeTab) && (
-        <div className="tab-rail-sticky -mt-1 pt-1 z-10 bg-canvas/90 backdrop-blur pb-2">
-          <Tabs items={TABS.filter(t => !PRIMARY_TAB_IDS.has(t.id))} active={activeTab} onChange={handleTabChange} />
-        </div>
-      )}
-
       {/* ── TAB CONTENT MOUNTING ─────────────────────────────────────────────── */}
       {activeTab === 'analysis' ? (
         /* ── Redesigned Overview Page ── */
@@ -676,8 +637,6 @@ export const AnalysisDashboard: React.FC<DashboardProps> = ({ repoParam }) => {
           summary={architecture?.summary || ''}
           analysis={analysis}
           architecture={architecture}
-          health={health}
-          healthState={healthState}
           complexity={complexity}
           primaryLanguage={primaryLanguage}
           readingMinutes={readingMinutes}
@@ -694,81 +653,10 @@ export const AnalysisDashboard: React.FC<DashboardProps> = ({ repoParam }) => {
           onNavigateTab={handleTabChange}
           onSelectFile={handleFileTreeSelect}
           onAskAboutFile={handleAskAboutFile}
-          onViewInGraph={handleViewInGraph}
         />
       ) : (
-        /* ── Other Surfaces with Explorer Split ── */
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-y-8 lg:gap-0 items-stretch border-t border-white/[0.055]">
-          {/* Quiet left workspace rail */}
-          <div className="lg:col-span-3 min-w-0 lg:pr-7 lg:border-r lg:border-white/[0.055] pt-5">
-            <details className="lg:hidden group/ws" open={false}>
-              <summary className="flex items-center justify-between gap-3 cursor-pointer list-none py-1 focus-visible:outline-none focus-visible:shadow-ring">
-                <span className="mono-label">WORKSPACE EXPLORER</span>
-                <span className="mono-detail" style={{ fontSize: 10 }}>
-                  <span className="group-open/ws:hidden">SHOW</span>
-                  <span className="hidden group-open/ws:inline">HIDE</span>
-                </span>
-              </summary>
-              <div className="mt-4">
-                <FileTree structure={analysis.structure} onFileSelect={handleFileTreeSelect} />
-              </div>
-            </details>
-
-            <div className="hidden lg:block">
-              <FileTree structure={analysis.structure} onFileSelect={handleFileTreeSelect} />
-            </div>
-
-            {selectedFile && (
-              <div className="mt-7 pt-5 hair-t fade-up min-w-0">
-                <span className="mono-label mono-label-accent block mb-3">SELECTED FILE</span>
-                <p className="font-mono text-[15px] text-text font-semibold leading-snug break-words">
-                  {selectedFile.split('/').pop()}
-                </p>
-                <div className="mt-5 pt-4 hair-t">
-                  <span className="mono-label block mb-2">PATH</span>
-                  <FilePath path={selectedFile} tone="secondary" size="sm" />
-                </div>
-                <div className="mt-4 pt-4 hair-t">
-                  <span className="mono-label block mb-2">ROLE · INFERRED</span>
-                  <span className="font-mono text-[12px] text-text">
-                    {inferFileRole(selectedFile)}
-                  </span>
-                </div>
-                <div className="mt-4 pt-4 hair-t">
-                  <span className="mono-label block mb-3">ACTIONS</span>
-                  <div className="flex flex-col items-start gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => handleAskAboutFile(selectedFile)}
-                      className="link-arrow group flex items-center gap-2 font-mono text-[11px] text-text-muted hover:text-text transition-colors focus-visible:outline-none"
-                    >
-                      Ask ARIA
-                      <ArrowRight className="h-3 w-3 arrow" aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleViewInGraph(selectedFile)}
-                      className="link-arrow group flex items-center gap-2 font-mono text-[11px] text-text-muted hover:text-text transition-colors focus-visible:outline-none"
-                    >
-                      View in Graph
-                      <ArrowRight className="h-3 w-3 arrow" aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleTabChange('issues')}
-                      className="link-arrow group flex items-center gap-2 font-mono text-[11px] text-text-muted hover:text-text transition-colors focus-visible:outline-none"
-                    >
-                      Map Issue
-                      <ArrowRight className="h-3 w-3 arrow" aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Right analysis workbench surface */}
-          <div className="lg:col-span-9 space-y-6 min-w-0 lg:pl-9 pt-5">
+        /* ── Full-Width Tab Surface (Workspace rail removed) ── */
+        <div className="space-y-6 min-w-0 pt-2">
             {TABS.filter((t) => t.id !== 'analysis').map(({ id }) => (
               <div
                 key={id}
@@ -780,29 +668,12 @@ export const AnalysisDashboard: React.FC<DashboardProps> = ({ repoParam }) => {
               >
                 {mountedTabs.has(id) && (
                   <>
-                    {/* Structure */}
-                    {id === 'graph' && (
-                      <InteractiveDependencyGraph repoName={repoName} focusRequest={graphFocus} />
-                    )}
-                    {id === 'call_graph' && (
-                      <Suspense fallback={<SkeletonGraph />}>
-                        <CallGraphAnalyzer repoName={repoName} />
-                      </Suspense>
-                    )}
-                    {id === 'api_surface' && (
-                      <Suspense fallback={<SkeletonDashboard />}>
-                        <APISurfaceAnalyzer repoName={repoName} />
-                      </Suspense>
-                    )}
-
                     {/* Understand */}
                     {id === 'reading_path' && (
                       <Suspense fallback={<SkeletonDashboard />}>
                         <ReadingOrderTimeline
                           repoName={repoName}
                           onAskAboutFile={handleAskAboutFile}
-                          onViewInGraph={handleViewInGraph}
-                          onViewInCallGraph={handleViewInCallGraph}
                         />
                       </Suspense>
                     )}
@@ -820,7 +691,6 @@ export const AnalysisDashboard: React.FC<DashboardProps> = ({ repoParam }) => {
                               cyclesCount: circularDependencies.length,
                               componentCount: componentCount,
                               readingSteps: readingSteps,
-                              healthScore: health?.score,
                             }}
                           />
                         </Suspense>
@@ -828,19 +698,6 @@ export const AnalysisDashboard: React.FC<DashboardProps> = ({ repoParam }) => {
                     )}
 
                     {/* Quality */}
-                    {id === 'report' && (
-                      <Suspense fallback={<SkeletonDashboard />}>
-                        <ReportPanel
-                          repoName={repoName}
-                          onNavigate={(tab) => handleTabChange(tab as TabId)}
-                        />
-                      </Suspense>
-                    )}
-                    {id === 'dead_code' && (
-                      <Suspense fallback={<SkeletonDashboard />}>
-                        <DeadCodeAnalyzer repoName={repoName} />
-                      </Suspense>
-                    )}
                     {id === 'issues' && (
                       <Suspense fallback={<SkeletonDashboard />}>
                         <IssueMapper repoName={repoName} />
@@ -848,31 +705,23 @@ export const AnalysisDashboard: React.FC<DashboardProps> = ({ repoParam }) => {
                     )}
 
                     {/* History & PRs */}
-                    {id === 'git_history' && (
-                      <Suspense fallback={<SkeletonDashboard />}>
-                        <GitHistoryAnalyzer repoName={repoName} />
-                      </Suspense>
-                    )}
                     {id === 'pr_intelligence' && (
                       <Suspense fallback={<SkeletonDashboard />}>
                         <PRIntelligence repoName={repoName} />
                       </Suspense>
                     )}
-                    {id === 'architecture_drift' && (
-                      <Suspense fallback={<SkeletonDashboard />}>
-                        <ArchitectureDrift repoName={repoName} />
-                      </Suspense>
-                    )}
                     {id === 'impact_analysis' && (
                       <Suspense fallback={<SkeletonDashboard />}>
-                        <ImpactAnalysisWorkspace repoName={repoName} />
+                        <ImpactAnalysisWorkspace
+                          repoName={repoName}
+                          initialPrompt={pendingImpactPrompt}
+                        />
                       </Suspense>
                     )}
                   </>
                 )}
               </div>
             ))}
-          </div>
         </div>
       )}
 

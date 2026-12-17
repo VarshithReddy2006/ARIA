@@ -43,22 +43,82 @@ export const API_BASE_URL: string = (
  * @param path - A path beginning with `/` (e.g. `/api/v1/analyze`). A leading
  *   slash is added if missing.
  */
+export const BACKEND_URL_STORAGE_KEY = 'aria_backend_url';
+
+export function getCustomBackendUrl(): string {
+  if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') {
+    return '';
+  }
+  try {
+    return (window.localStorage.getItem(BACKEND_URL_STORAGE_KEY) || '').trim().replace(/\/$/, '');
+  } catch {
+    return '';
+  }
+}
+
+export function setCustomBackendUrl(url: string): void {
+  if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') {
+    return;
+  }
+  try {
+    const cleaned = url.trim().replace(/\/$/, '');
+    if (cleaned) {
+      window.localStorage.setItem(BACKEND_URL_STORAGE_KEY, cleaned);
+    } else {
+      window.localStorage.removeItem(BACKEND_URL_STORAGE_KEY);
+    }
+    window.dispatchEvent(new CustomEvent('aria-backend-url-updated', { detail: cleaned }));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function apiUrl(path: string): string {
   let normalized = path.startsWith('/') ? path : `/${path}`;
   if (normalized.startsWith('/api/') && !normalized.startsWith('/api/v1/')) {
     normalized = `/api/v1${normalized.substring(4)}`;
   }
-  return `${API_BASE_URL}${normalized}`;
+  const customBase = getCustomBackendUrl();
+  const base = customBase || API_BASE_URL;
+  return `${base}${normalized}`;
+}
+
+function readByokHeaders(): Record<string, string> {
+  if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') {
+    return {};
+  }
+  try {
+    const raw = window.localStorage.getItem('aria_byok_config');
+    if (!raw) return {};
+    const c = JSON.parse(raw) as Record<string, string>;
+    const out: Record<string, string> = {};
+    if (c.githubToken?.trim()) out['X-GitHub-Token'] = c.githubToken.trim();
+    if (c.geminiKey?.trim()) out['X-Gemini-Key'] = c.geminiKey.trim();
+    if (c.nvidiaKey?.trim()) out['X-Nvidia-Key'] = c.nvidiaKey.trim();
+    if (
+      c.nvidiaBaseUrl?.trim() &&
+      c.nvidiaBaseUrl.trim() !== 'https://integrate.api.nvidia.com/v1'
+    ) {
+      out['X-Nvidia-Base-Url'] = c.nvidiaBaseUrl.trim();
+    }
+    if ((c.geminiKey?.trim() || c.nvidiaKey?.trim()) && c.llmProvider) {
+      out['X-Llm-Provider'] = c.llmProvider;
+    }
+    return out;
+  } catch {
+    return {};
+  }
 }
 
 /**
  * Construct standard headers for API requests.
- * Authentication is handled securely via server-side proxy / session cookies without
- * exposing API secrets in the client-side JavaScript bundle.
+ * Attaches user-configured browser BYOK headers (when present) without exposing
+ * server-side secrets in the JavaScript bundle.
  */
 export function getApiHeaders(customHeaders?: HeadersInit): HeadersInit {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
+    ...readByokHeaders(),
   };
   if (customHeaders) {
     if (typeof Headers !== 'undefined' && customHeaders instanceof Headers) {

@@ -27,25 +27,20 @@ describe('Reading Path — Functional & UI Audit Verification', () => {
     assert.ok(src.includes('READING PATH'), 'Header title must exist');
     assert.ok(src.includes('totalFiles'), 'Must compute totalFiles from ordered_files.length');
     assert.ok(src.includes('estimated_reading_time'), 'Must display real estimated_reading_time');
-    assert.ok(src.includes('TOPOLOGY-RANKED'), 'Must label methodology as TOPOLOGY-RANKED');
   });
 
   // ── 3. Starting Point ───────────────────────────────────────────────────
-  test('3. starting point: Elevated dynamic Start Here / Continue Here card with entry point callout', () => {
+  test('3. starting point: Dynamic Start Here / Continue Here action in header', () => {
     const src = read(TIMELINE);
     assert.ok(src.includes('START HERE') && src.includes('CONTINUE HERE'), 'Must include START HERE and CONTINUE HERE callouts');
     assert.ok(src.includes('currentUnreadStep'), 'Must reference current unread file');
-    assert.ok(src.includes('PRIMARY APPLICATION ENTRY POINT'), 'Must label as primary application entry point');
-    assert.ok(src.includes('currentUnreadStep.file_path'), 'Must display starting file path');
   });
 
   // ── 4. Step Explanations ─────────────────────────────────────────────────
-  test('4. step explanations: Steps display real reason and role tier from analysis', () => {
+  test('4. step explanations: Steps display real reason from analysis', () => {
     const src = read(TIMELINE);
     assert.ok(src.includes('ordered_files.map'), 'Must map over ordered_files');
     assert.ok(src.includes('entry.reason'), 'Must display real reason from analysis data');
-    assert.ok(src.includes('entry.tier'), 'Must render role tier badge');
-    assert.ok(src.includes('importance'), 'Must compute importance tier based on score');
   });
 
   // ── 5. Relationship Context ──────────────────────────────────────────────
@@ -75,12 +70,10 @@ describe('Reading Path — Functional & UI Audit Verification', () => {
   });
 
   // ── 8. Open File & Action Suite ──────────────────────────────────────────
-  test('8. open file: Action buttons provide Open on GitHub, Ask ARIA, File Graph, and Call Graph', () => {
+  test('8. open file: Action buttons provide Open on GitHub and Ask ARIA', () => {
     const src = read(TIMELINE);
     assert.ok(src.includes('Open on GitHub'), 'GitHub link must be present');
     assert.ok(src.includes('Ask ARIA About File'), 'Ask about file action must be present');
-    assert.ok(src.includes('Inspect in File Graph'), 'Inspect in graph action must be present');
-    assert.ok(src.includes('Trace in Call Graph'), 'Trace in call graph action must be present');
   });
 
   // ── 9. Empty State ───────────────────────────────────────────────────────
@@ -130,8 +123,6 @@ describe('Reading Path — Functional & UI Audit Verification', () => {
     assert.ok(dashSrc.includes('ReadingOrderTimeline'), 'Must import ReadingOrderTimeline');
     assert.ok(dashSrc.includes("id === 'reading_path'") || dashSrc.includes("activeTab === 'reading_path'"), 'Must mount in reading_path tab');
     assert.ok(dashSrc.includes('onAskAboutFile={handleAskAboutFile}'), 'Must pass onAskAboutFile handler');
-    assert.ok(dashSrc.includes('onViewInGraph={handleViewInGraph}'), 'Must pass onViewInGraph handler');
-    assert.ok(dashSrc.includes('onViewInCallGraph={handleViewInCallGraph}'), 'Must pass onViewInCallGraph handler');
   });
 
   // ── 15. Dynamic Start Here / Continue Here Banner ─────────────────────────
@@ -155,7 +146,6 @@ describe('Reading Path — Functional & UI Audit Verification', () => {
     const src = read(TIMELINE);
     assert.ok(src.includes('READING PATH COMPLETE'), 'Must render READING PATH COMPLETE banner');
     assert.ok(src.includes('Review Step 01'), 'Must provide Review Step 01 action');
-    assert.ok(src.includes('Explore Architecture'), 'Must provide Explore Architecture action');
     assert.ok(src.includes('isAllComplete'), 'Guarded by isAllComplete state');
   });
 

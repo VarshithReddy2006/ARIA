@@ -13,11 +13,9 @@ import {
   Menu,
   X,
   FileText,
-  Trash2,
   AlertTriangle,
   GitCommit,
   GitPullRequest,
-  GitCompare,
   Target,
 } from 'lucide-react';
 import { API_BASE_URL, apiUrl, getEngineStatus, type EngineStatusResult } from '../../lib/api';
@@ -34,9 +32,9 @@ const PRIMARY_LINKS: PrimaryNavLink[] = [
   { id: 'analysis', label: 'Overview' },
   { id: 'reading_path', label: 'Reading Path' },
   { id: 'chat', label: 'Chat' },
-  { id: 'graph', label: 'File Graph' },
-  { id: 'call_graph', label: 'Call Graph' },
-  { id: 'api_surface', label: 'API Surface' },
+  { id: 'issues', label: 'Issues' },
+  { id: 'pr_intelligence', label: 'PR Review' },
+  { id: 'impact_analysis', label: 'Impact' },
 ];
 
 const SECONDARY_LINKS = ANALYSIS_TABS.filter(
@@ -44,12 +42,8 @@ const SECONDARY_LINKS = ANALYSIS_TABS.filter(
 );
 
 const SECONDARY_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
-  report: FileText,
-  dead_code: Trash2,
   issues: AlertTriangle,
-  git_history: GitCommit,
   pr_intelligence: GitPullRequest,
-  architecture_drift: GitCompare,
   impact_analysis: Target,
 };
 
@@ -324,23 +318,23 @@ export const AppNavbar: React.FC = () => {
   return (
     <header
       id="aria-app-shell-navbar"
-      className="sticky top-0 z-50 w-full h-[52px] border-b border-[#202631] bg-[#050608]/90 backdrop-blur-md select-none transition-colors"
+      className="sticky top-0 z-50 w-full h-16 border-b border-[#202631] bg-[#050608]/90 backdrop-blur-md select-none transition-colors"
       role="banner"
     >
-      <div className="mx-auto flex h-full max-w-7xl items-center justify-between px-3 sm:px-5 lg:px-7 gap-3 sm:gap-6">
+      <div className="mx-auto flex h-full max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8 gap-4 sm:gap-7">
         {/* ── LEFT: Brand + Primary Horizontal Navigation ── */}
-        <div className="flex items-center gap-3 lg:gap-6 min-w-0">
+        <div className="flex items-center gap-4 lg:gap-7 min-w-0">
           {/* Brand */}
           <a
             href="/"
-            className="flex items-center gap-2 shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#7C83FF] rounded px-1 -mx-1"
+            className="flex items-center gap-2.5 shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#7C83FF] rounded px-1 -mx-1"
             aria-label="ARIA Home"
           >
             <span
-              className="h-2 w-2 rounded-full bg-[#7C83FF] shadow-[0_0_12px_rgba(124,131,255,0.6)]"
+              className="h-2.5 w-2.5 rounded-full bg-[#7C83FF] shadow-[0_0_12px_rgba(124,131,255,0.6)]"
               aria-hidden="true"
             />
-            <span className="text-[13px] font-bold tracking-[0.24em] text-[#F5F7FA] font-mono uppercase">
+            <span className="text-[15px] font-bold tracking-[0.24em] text-[#F5F7FA] font-mono uppercase">
               ARIA
             </span>
           </a>
@@ -352,10 +346,9 @@ export const AppNavbar: React.FC = () => {
               aria-label="Marketing Navigation"
             >
               {[
-                { label: 'WHY ARIA', href: '#premise' },
-                { label: 'HOW IT WORKS', href: '#graph' },
-                { label: 'CAPABILITIES', href: '#change' },
-                { label: 'SELF-HOST', href: '#analyze' },
+                { label: 'ASK ARIA', href: '#retrieval' },
+                { label: 'READING PATH', href: '#onboarding' },
+                { label: 'ANALYZE', href: '#analyze' },
               ].map((item) => (
                 <a
                   key={item.label}
@@ -377,7 +370,7 @@ export const AppNavbar: React.FC = () => {
             </nav>
           ) : (
             <nav
-              className="hidden lg:flex items-center gap-0.5"
+              className="hidden lg:flex items-center gap-2"
               aria-label="Primary Instrument Navigation"
             >
               {PRIMARY_LINKS.map((link) => {
@@ -388,16 +381,16 @@ export const AppNavbar: React.FC = () => {
                     type="button"
                     onClick={() => handleNavClick(link.id)}
                     aria-current={isActive ? 'page' : undefined}
-                    className={`relative px-1.5 lg:px-2.5 py-1.5 text-[11.5px] lg:text-[12.5px] font-sans whitespace-nowrap transition-colors rounded-md focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#737DFF] ${
+                    className={`relative px-3 lg:px-3.5 py-2 text-[13px] lg:text-[14px] font-sans whitespace-nowrap transition-colors rounded-md focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#737DFF] cursor-pointer ${
                       isActive
                         ? 'text-[#F4F5F7] font-semibold'
-                        : 'text-[#818895] hover:text-[#C3C7D0] font-normal'
+                        : 'text-[#818895] hover:text-[#F4F5F7] font-normal'
                     }`}
                   >
                     <span>{link.label}</span>
                     {isActive && (
                       <span
-                        className="absolute bottom-[-10px] left-1.5 right-1.5 h-[2px] bg-[#737DFF] rounded-full shadow-[0_0_8px_rgba(115,125,255,0.4)]"
+                        className="absolute bottom-[-13px] left-2 right-2 h-[2px] bg-[#737DFF] rounded-full shadow-[0_0_10px_rgba(115,125,255,0.65)]"
                         aria-hidden="true"
                       />
                     )}
@@ -405,99 +398,7 @@ export const AppNavbar: React.FC = () => {
                 );
               })}
 
-            {/* Secondary Tools Dropdown */}
-            <div className="relative" ref={moreToolsRef}>
-              <button
-                type="button"
-                onClick={() => setMoreToolsOpen((prev) => !prev)}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 text-[11.5px] lg:text-[12px] font-sans transition-colors rounded-md focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#7C83FF] ${
-                  isSecondaryActive
-                    ? 'text-[#7C83FF] font-semibold bg-[rgba(124,131,255,0.10)] border border-[rgba(124,131,255,0.38)]'
-                    : 'text-[#858D9A] hover:text-[#D0D5DD] hover:bg-[#11141B] font-normal'
-                }`}
-                aria-expanded={moreToolsOpen}
-                aria-haspopup="true"
-                aria-label="More analysis instruments"
-              >
-                <span>
-                  {isSecondaryActive
-                    ? SECONDARY_LINKS.find((s) => s.id === activeTab)?.label || 'More'
-                    : 'More'}
-                </span>
-                <ChevronDown
-                  className={`h-3 w-3 transition-transform ${moreToolsOpen ? 'rotate-180' : ''}`}
-                  aria-hidden="true"
-                />
-              </button>
-
-              {moreToolsOpen && (
-                <div
-                  className="absolute left-0 mt-2 w-64 rounded-lg border border-[#2A313C] bg-[#0D1015] p-2 shadow-float z-50 animate-in fade-in zoom-in-95 duration-150 space-y-1.5 backdrop-blur-md"
-                  role="menu"
-                >
-                  <div className="px-2 pt-1 pb-0.5 text-[9px] font-mono uppercase tracking-widest text-[#858D9A] font-bold">
-                    Quality &amp; Reliability
-                  </div>
-                  {SECONDARY_LINKS.filter(t => t.group === 'Quality & Reliability').map((tool) => {
-                    const Icon = SECONDARY_ICONS[tool.id] || FileText;
-                    const isActive = activeTab === tool.id;
-                    return (
-                      <button
-                        key={tool.id}
-                        type="button"
-                        onClick={() => handleNavClick(tool.id)}
-                        className={`w-full text-left px-2.5 py-1.5 rounded-md text-[12px] font-sans transition-all flex items-center justify-between group ${
-                          isActive
-                            ? 'bg-[rgba(124,131,255,0.10)] text-[#F5F7FA] font-medium border border-[rgba(124,131,255,0.38)]'
-                            : 'text-[#B8BEC9] hover:text-[#F5F7FA] hover:bg-[#11141B]'
-                        }`}
-                        role="menuitem"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <Icon className={`h-3.5 w-3.5 shrink-0 ${isActive ? 'text-[#7C83FF]' : 'text-[#858D9A] group-hover:text-[#B8BEC9]'}`} />
-                          <span className="truncate">{tool.label}</span>
-                        </div>
-                        <span className="text-[9px] font-mono text-[#858D9A] shrink-0">
-                          {tool.group.split(' ')[0]}
-                        </span>
-                      </button>
-                    );
-                  })}
-
-                  <div className="my-1.5 border-t border-[#202631]" />
-
-                  <div className="px-2 pt-1 pb-0.5 text-[9px] font-mono uppercase tracking-widest text-[#858D9A] font-bold">
-                    History &amp; Change
-                  </div>
-                  {SECONDARY_LINKS.filter(t => t.group === 'History & Change').map((tool) => {
-                    const Icon = SECONDARY_ICONS[tool.id] || GitCommit;
-                    const isActive = activeTab === tool.id;
-                    return (
-                      <button
-                        key={tool.id}
-                        type="button"
-                        onClick={() => handleNavClick(tool.id)}
-                        className={`w-full text-left px-2.5 py-1.5 rounded-md text-[12px] font-sans transition-all flex items-center justify-between group ${
-                          isActive
-                            ? 'bg-[rgba(124,131,255,0.10)] text-[#F5F7FA] font-medium border border-[rgba(124,131,255,0.38)]'
-                            : 'text-[#B8BEC9] hover:text-[#F5F7FA] hover:bg-[#11141B]'
-                        }`}
-                        role="menuitem"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <Icon className={`h-3.5 w-3.5 shrink-0 ${isActive ? 'text-[#7C83FF]' : 'text-[#858D9A] group-hover:text-[#B8BEC9]'}`} />
-                          <span className="truncate">{tool.label}</span>
-                        </div>
-                        <span className="text-[9px] font-mono text-[#858D9A] shrink-0">
-                          {tool.group.split(' ')[0]}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </nav>
+            </nav>
           )}
         </div>
 
@@ -506,7 +407,7 @@ export const AppNavbar: React.FC = () => {
           {isLandingPage && (
             <a
               href={activeRepo ? `/analysis?owner=${encodeURIComponent(activeRepo.split('/')[0])}&repo=${encodeURIComponent(activeRepo.split('/')[1] || '')}` : '/analysis?owner=fastapi&repo=fastapi'}
-              className="cta-light-sweep relative group flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-[#818CF8]/50 bg-gradient-to-r from-[#131A2E] to-[#0A0D14] hover:border-[#A5B4FC] text-white transition-all text-xs font-mono font-bold tracking-wider shadow-[0_0_16px_rgba(129,140,248,0.20)] hover:shadow-[0_0_24px_rgba(129,140,248,0.40)] hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#818CF8]"
+              className="cta-light-sweep relative group flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-slate-600 bg-[#161B26] hover:border-[#818CF8] text-white transition-all text-xs font-mono font-bold tracking-wider hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#818CF8]"
             >
               <span className="relative z-10 font-mono tracking-wider">OPEN ARIA</span>
               <span className="relative z-10 text-[#818CF8] group-hover:text-white group-hover:translate-x-0.5 transition-all">→</span>
@@ -787,6 +688,17 @@ export const AppNavbar: React.FC = () => {
                     <span className="text-[11px] text-[#F5F7FA]">Primary: Gemini 3.1 Flash Lite</span>
                     <span className="text-[10px] text-[#858D9A] block">Failover: DeepSeek V4 Flash</span>
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSettingsOpen(false);
+                      window.dispatchEvent(new CustomEvent('aria-open-api-keys'));
+                    }}
+                    className="w-full py-2 px-3 rounded bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-[#FFFFFF] text-[11px] font-mono uppercase tracking-wider transition-colors cursor-pointer"
+                  >
+                    Configure API Keys (BYOK)
+                  </button>
 
                   <div className="p-2 rounded bg-[#090B0F] border border-[#202631] space-y-1">
                     <span className="text-[10px] text-[#858D9A] uppercase block">Embedding Model</span>

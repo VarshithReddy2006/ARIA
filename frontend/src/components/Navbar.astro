@@ -1,5 +1,136 @@
 ---
 import AppNavbar from './navigation/AppNavbar';
+
+const isLanding = Astro.url.pathname === '/' || Astro.url.pathname === '';
 ---
 
-<AppNavbar client:load />
+{isLanding ? (
+  <header class="w-full px-[4vw] py-6">
+    <nav aria-label="Primary navigation" class="w-full flex items-center justify-between gap-6">
+      <button
+        type="button"
+        onclick="window.dispatchEvent(new CustomEvent('aria-goto-chapter', { detail: { chapter: 0, immediate: true } }))"
+        class="flex items-center gap-2.5 text-[#FFFFFF] opacity-95 hover:opacity-100 transition-opacity shrink-0 cursor-pointer focus-visible:outline-none focus-visible:underline"
+      >
+        <svg class="h-4 w-4 text-[#FFFFFF]" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M12 2L14.2 9.8L22 12L14.2 14.2L12 22L9.8 14.2L2 12L9.8 9.8L12 2Z" />
+        </svg>
+        <span class="font-sans text-sm sm:text-[15px] font-semibold tracking-[0.14em] text-[#FFFFFF]">ARIA</span>
+      </button>
+
+      <div class="hidden md:flex items-center gap-9 font-sans text-[13px] tracking-wide text-[#B8B8B8]">
+        <button
+          id="nav-overview-btn"
+          type="button"
+          onclick="window.dispatchEvent(new CustomEvent('aria-goto-chapter', { detail: { chapter: 0 } }))"
+          class="relative py-1 text-[#FFFFFF] hover:text-[#FFFFFF] transition-colors after:content-[''] after:absolute after:left-0 after:bottom-0 after:h-[1px] after:w-full hover:after:w-full after:bg-[#737DFF] after:transition-all after:duration-300 cursor-pointer focus-visible:outline-none focus-visible:text-white"
+        >
+          Overview
+        </button>
+        <button
+          id="nav-capabilities-btn"
+          type="button"
+          onclick="window.dispatchEvent(new CustomEvent('aria-goto-chapter', { detail: { chapter: 1 } }))"
+          class="relative py-1 hover:text-[#FFFFFF] transition-colors after:content-[''] after:absolute after:left-0 after:bottom-0 after:h-[1px] after:w-0 hover:after:w-full after:bg-[#737DFF] after:transition-all after:duration-300 cursor-pointer focus-visible:outline-none focus-visible:text-white"
+        >
+          Capabilities
+        </button>
+        <button
+          type="button"
+          onclick="window.dispatchEvent(new CustomEvent('aria-open-api-keys'))"
+          class="relative py-1 inline-flex items-center gap-1.5 hover:text-[#FFFFFF] transition-colors after:content-[''] after:absolute after:left-0 after:bottom-0 after:h-[1px] after:w-0 hover:after:w-full after:bg-[#FFFFFF] after:transition-all after:duration-300 cursor-pointer focus-visible:outline-none focus-visible:text-white"
+        >
+          <span>Run Backend</span>
+          <span
+            id="byok-nav-dot"
+            class="hidden h-1.5 w-1.5 rounded-full bg-emerald-400"
+            aria-hidden="true"
+          ></span>
+        </button>
+        <button
+          type="button"
+          onclick="window.dispatchEvent(new CustomEvent('aria-open-project-info', { detail: { tab: 'about' } }))"
+          class="relative py-1 hover:text-[#FFFFFF] transition-colors after:content-[''] after:absolute after:left-0 after:bottom-0 after:h-[1px] after:w-0 hover:after:w-full after:bg-[#FFFFFF] after:transition-all after:duration-300 cursor-pointer focus-visible:outline-none focus-visible:text-white"
+        >
+          About
+        </button>
+        <a
+          href="https://github.com/VarshithReddy2006/ARIA"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="relative py-1 hover:text-[#FFFFFF] transition-colors after:content-[''] after:absolute after:left-0 after:bottom-0 after:h-[1px] after:w-0 hover:after:w-full after:bg-[#FFFFFF] after:transition-all after:duration-300 focus-visible:outline-none focus-visible:text-white"
+        >
+          GitHub
+        </a>
+      </div>
+
+      <div class="flex items-center gap-3 sm:gap-4 shrink-0">
+        <button
+          type="button"
+          onclick="window.dispatchEvent(new CustomEvent('aria-open-project-info', { detail: { tab: 'about' } }))"
+          class="md:hidden font-sans text-xs text-[#B8B8B8] hover:text-[#FFFFFF] transition-colors cursor-pointer"
+        >
+          About
+        </button>
+        <button
+          type="button"
+          onclick="window.dispatchEvent(new CustomEvent('aria-open-api-keys'))"
+          class="md:hidden font-sans text-xs text-[#B8B8B8] hover:text-[#FFFFFF] transition-colors cursor-pointer"
+        >
+          Run Backend
+        </button>
+        <button
+          type="button"
+          onclick="window.dispatchEvent(new CustomEvent('aria-goto-chapter', { detail: { chapter: 4, immediate: true } }))"
+          class="relative py-1 font-sans text-[13px] sm:text-sm font-normal text-[#FFFFFF] opacity-90 hover:opacity-100
+                 after:content-[''] after:absolute after:left-0 after:bottom-0 after:h-[1px] after:w-0 hover:after:w-full after:bg-[#FFFFFF] after:transition-all after:duration-300
+                 flex items-center gap-1.5 transition-opacity shrink-0 cursor-pointer focus-visible:outline-none focus-visible:underline"
+        >
+          <span>Analyze Repository</span>
+          <span aria-hidden="true">↗</span>
+        </button>
+      </div>
+    </nav>
+    <script is:inline>
+      (function () {
+        function syncDot() {
+          var dot = document.getElementById('byok-nav-dot');
+          if (!dot) return;
+          try {
+            var raw = localStorage.getItem('aria_byok_config');
+            var cfg = raw ? JSON.parse(raw) : {};
+            var active = Boolean(cfg.githubToken || cfg.geminiKey || cfg.nvidiaKey);
+            dot.classList.toggle('hidden', !active);
+          } catch (e) {}
+        }
+        syncDot();
+        window.addEventListener('aria-byok-updated', syncDot);
+
+        function syncChapter(e) {
+          var ch = e && e.detail ? e.detail.chapter : 0;
+          var ov = document.getElementById('nav-overview-btn');
+          var cap = document.getElementById('nav-capabilities-btn');
+          if (ov) {
+            var ovActive = ch === 0;
+            ov.classList.toggle('text-[#FFFFFF]', ovActive);
+            ov.classList.toggle('after:w-full', ovActive);
+            ov.classList.toggle('after:w-0', !ovActive);
+            if (ovActive) ov.setAttribute('aria-current', 'page');
+            else ov.removeAttribute('aria-current');
+          }
+          if (cap) {
+            var capActive = ch >= 1 && ch <= 3;
+            cap.classList.toggle('text-[#FFFFFF]', capActive);
+            cap.classList.toggle('after:w-full', capActive);
+            cap.classList.toggle('after:w-0', !capActive);
+            if (capActive) cap.setAttribute('aria-current', 'page');
+            else cap.removeAttribute('aria-current');
+          }
+        }
+        window.addEventListener('aria-chapter-changed', syncChapter);
+      })();
+    </script>
+  </header>
+) : (
+  <AppNavbar client:load />
+)}

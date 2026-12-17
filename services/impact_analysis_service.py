@@ -42,8 +42,6 @@ from models.phase2 import (
 from services.architecture_service import ArchitectureService
 from services.graph_service import GraphService
 from services.symbol_service import SymbolService
-from services.call_graph_service import CallGraphService
-from services.api_surface_service import APISurfaceService
 from services.impact_debugger import ImpactDebugger
 
 logger = logging.getLogger(__name__)
@@ -83,14 +81,14 @@ class ImpactAnalysisService:
         architecture_service: Optional[ArchitectureService] = None,
         graph_service: Optional[GraphService] = None,
         symbol_service: Optional[SymbolService] = None,
-        call_graph_service: Optional[CallGraphService] = None,
-        api_surface_service: Optional[APISurfaceService] = None,
+        call_graph_service: Optional[Any] = None,
+        api_surface_service: Optional[Any] = None,
     ) -> None:
         self.architecture_service = architecture_service or ArchitectureService()
         self.graph_service = graph_service or GraphService()
         self.symbol_service = symbol_service or SymbolService()
-        self.call_graph_service = call_graph_service or CallGraphService()
-        self.api_surface_service = api_surface_service or APISurfaceService()
+        self.call_graph_service = call_graph_service
+        self.api_surface_service = api_surface_service
 
     # ------------------------------------------------------------------
     # Public API

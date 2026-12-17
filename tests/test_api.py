@@ -78,8 +78,6 @@ def test_analyze_repository_success() -> None:
         patch("backend.routers.repositories.chroma_store"),
         patch("backend.routers.repositories.symbol_service"),
         patch("backend.routers.repositories.architecture_service") as mock_arch,
-        patch("backend.dependencies.call_graph_service") as mock_call,
-        patch("backend.dependencies.api_surface_service") as mock_api,
         patch(
             "backend.routers.repositories.generate_architecture_summary"
         ) as mock_summary,
@@ -97,8 +95,6 @@ def test_analyze_repository_success() -> None:
             "dependencies_found": 0,
             "entry_points": [],
         }
-        mock_call.build_full.return_value = []
-        mock_api.build_full.return_value = []
 
         from models.schemas import ArchitectureSummary
 

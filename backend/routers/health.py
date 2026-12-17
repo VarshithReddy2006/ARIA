@@ -9,6 +9,7 @@ from typing import Any, Dict
 
 from fastapi import APIRouter, Request, Response, status
 from backend.settings import settings
+from backend.byok_context import get_byok_keys
 
 router = APIRouter(tags=["Health"])
 
@@ -48,6 +49,33 @@ def health() -> Dict[str, Any]:
         "llm_configured": llm_configured,
         "embedding_provider": settings.embedding_model,
         "vector_db": vector_db,
+    }
+
+
+@router.get("/keys/status")
+def keys_status() -> Dict[str, Any]:
+    """Report whether GitHub, Gemini, and NVIDIA keys are configured via BYOK header or server .env.
+
+    Never echoes raw credential values.
+    """
+    byok = get_byok_keys()
+    env_github = os.environ.get("GITHUB_TOKEN", "").strip()
+    env_gemini = (settings.gemini_api_key or "").strip()
+    env_nvidia = (settings.deepseek_api_key or "").strip()
+
+    def _source(header_val: str, env_val: str) -> str:
+        if header_val:
+            return "header"
+        if env_val:
+            return "env"
+        return "missing"
+
+    return {
+        "github": _source(byok.github_token, env_github),
+        "gemini": _source(byok.gemini_key, env_gemini),
+        "nvidia": _source(byok.nvidia_key, env_nvidia),
+        "llm_provider": byok.llm_provider or settings.llm_provider,
+        "nvidia_base_url": byok.nvidia_base_url or settings.deepseek_base_url,
     }
 
 

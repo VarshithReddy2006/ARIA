@@ -7,8 +7,10 @@ frontend/dist
 frontend/dist/**
 frontend/.astro
 frontend/.astro/**
+frontend/.vercel
+frontend/.vercel/**
 
-# Python artifacts
+# Python artifacts & tests
 **/__pycache__
 **/__pycache__/**
 *.py[cod]
@@ -26,6 +28,8 @@ venv/**
 .ruff_cache/**
 .mypy_cache
 .mypy_cache/**
+tests
+tests/**
 
 # Git & environment files
 .git
@@ -42,5 +46,3 @@ data/**
 cloned_repos
 cloned_repos/**
 **/cloned_repos/**
-.ria
-.ria/**

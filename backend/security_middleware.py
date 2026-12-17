@@ -185,6 +185,17 @@ def is_valid_origin(
     if origin_netloc and origin_netloc == host_lower:
         return True
 
+    # Allow hosted Vercel frontend connecting to user's self-hosted Docker backend
+    # when running with the default local-dev-key (strict API key still enforced if customized)
+    if origin_norm.startswith("https://") and origin_norm.endswith(".vercel.app"):
+        try:
+            from core.config import settings
+
+            if settings.api_key in ("", "local-dev-key"):
+                return True
+        except Exception:
+            pass
+
     return False
 
 

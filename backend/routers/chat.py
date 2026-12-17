@@ -373,6 +373,60 @@ async def repository_chat(request: ChatRequest):
 # ---------------------------------------------------------------------------
 
 
+@router.get("/issues/open")
+async def list_open_issues(owner: str = "", repo: str = "", limit: int = 8):
+    """Fetch open GitHub issues (excluding pull requests) for the active repository."""
+    if not owner or not repo or owner.lower() == "local":
+        return {"issues": [], "source": "local"}
+
+    safe_limit = max(1, min(limit, 20))
+
+    from backend.byok_context import resolve_github_token
+
+    gh_token = resolve_github_token(os.environ.get("GITHUB_TOKEN", ""))
+
+    def _fetch():
+        import requests
+
+        headers = {"Accept": "application/vnd.github.v3+json"}
+        if gh_token:
+            headers["Authorization"] = f"token {gh_token}"
+        resp = requests.get(
+            f"https://api.github.com/repos/{owner}/{repo}/issues",
+            params={"state": "open", "per_page": safe_limit + 5},
+            headers=headers,
+            timeout=6,
+        )
+        if resp.status_code != 200:
+            return {"issues": [], "error": f"GitHub returned {resp.status_code}"}
+        items = resp.json()
+        if not isinstance(items, list):
+            return {"issues": []}
+        cleaned = []
+        for item in items:
+            if "pull_request" in item:
+                continue
+            cleaned.append(
+                {
+                    "number": item.get("number"),
+                    "title": item.get("title") or "",
+                    "html_url": item.get("html_url") or "",
+                    "body": (item.get("body") or "")[:1500],
+                    "labels": [lbl.get("name", "") for lbl in item.get("labels", []) if lbl.get("name")],
+                    "created_at": item.get("created_at") or "",
+                }
+            )
+            if len(cleaned) >= safe_limit:
+                break
+        return {"issues": cleaned}
+
+    try:
+        return await asyncio.to_thread(_fetch)
+    except Exception as exc:
+        logger.warning("Failed to list open issues for %s/%s: %s", owner, repo, exc)
+        return {"issues": [], "error": str(exc)}
+
+
 @router.post("/issues/map", response_model=IssueMapResponse)
 async def map_issue(request: IssueMapRequest):
     """Analyse a GitHub issue and return the implementation plan and relevant files."""
@@ -394,9 +448,10 @@ async def map_issue(request: IssueMapRequest):
         # If no explicit description was provided, fetch or generate one
         if not description.strip():
             try:
+                from backend.byok_context import resolve_github_token
                 import requests
 
-                gh_token = os.environ.get("GITHUB_TOKEN", "")
+                gh_token = resolve_github_token(os.environ.get("GITHUB_TOKEN", ""))
                 headers = {"Accept": "application/vnd.github.v3+json"}
                 if gh_token:
                     headers["Authorization"] = f"token {gh_token}"

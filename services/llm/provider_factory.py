@@ -103,6 +103,36 @@ class ProviderFactory:
 
         # Reload settings fresh from env each call (cheap — pydantic reads os.environ)
         current_settings = settings or Settings()
+
+        # Check per-request BYOK header overrides (never cached globally)
+        try:
+            from backend.byok_context import (
+                get_byok_keys,
+                resolve_gemini_key,
+                resolve_llm_provider,
+                resolve_nvidia_base_url,
+                resolve_nvidia_key,
+            )
+
+            byok = get_byok_keys()
+            if byok.has_any_llm_override:
+                req_provider = resolve_llm_provider(current_settings.llm_provider)
+                if req_provider == "deepseek":
+                    return DeepSeekProvider(
+                        api_key=resolve_nvidia_key(current_settings.deepseek_api_key),
+                        base_url=resolve_nvidia_base_url(
+                            current_settings.deepseek_base_url
+                        ),
+                        model=current_settings.deepseek_model,
+                    )
+                if req_provider == "gemini":
+                    return GeminiProvider(
+                        api_key=resolve_gemini_key(current_settings.gemini_api_key),
+                        model=current_settings.gemini_model,
+                    )
+        except ImportError:
+            pass
+
         provider_name = current_settings.llm_provider.lower().strip()
 
         # Pick the relevant API key for the active provider

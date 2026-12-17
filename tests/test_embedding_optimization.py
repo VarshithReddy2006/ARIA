@@ -15,6 +15,7 @@ Verifies:
 
 import threading
 
+from core.config import settings
 from core.file_classifier import CATEGORY_PRODUCTION
 from services.chunking_service import CodeChunker
 from services.embedding_service import (
@@ -22,7 +23,10 @@ from services.embedding_service import (
     compute_chunk_hash,
     _get_model,
     _clear_l1_cache,
+    _infer_embedding_dim,
 )
+
+EXPECTED_DIM = _infer_embedding_dim(settings.embedding_model)
 
 
 class TestEmbeddingOptimization:
@@ -119,7 +123,7 @@ class TestEmbeddingOptimization:
         assert stats1["cache_misses"] == 2
         assert stats1["cache_hits"] == 0
         assert len(embs1) == 2
-        assert len(embs1[0]) == 384
+        assert len(embs1[0]) == EXPECTED_DIM
 
         # Second call: 100% L1 cache hit
         stats2 = {}
@@ -154,7 +158,7 @@ class TestEmbeddingOptimization:
         embs = svc.generate_embeddings(chunks)
         assert len(embs) == 50
         for vec in embs:
-            assert len(vec) == 384
+            assert len(vec) == EXPECTED_DIM
 
     def test_metadata_preservation(self):
         """Chunking preserves file path, chunk_id, language, and category metadata."""

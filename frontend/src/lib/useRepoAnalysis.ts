@@ -111,6 +111,7 @@ export interface RepoAnalysis {
   jobStartedAt?: number;
   jobElapsedSeconds?: number;
   analyze: (repoUrl: string, forceRebuild?: boolean) => Promise<void>;
+  analyzeZip: (file: File, forceRebuild?: boolean) => Promise<void>;
 }
 
 export function useRepoAnalysis(): RepoAnalysis {
@@ -198,13 +199,11 @@ export function useRepoAnalysis(): RepoAnalysis {
     });
   };
 
-  const analyze = async (repoUrl: string, forceRebuild = false) => {
-    if (!repoUrl.trim() || isAnalyzing) return;
-
-    // Normalise to canonical clone URL and resolve branch if embedded in URL
-    const target = parseGitHubUrl(repoUrl);
-    const submitUrl = target ? `https://github.com/${target.slug}` : repoUrl.trim();
-    const branch = target?.branch;
+  const runAnalysisRequest = async (
+    requestInit: (signal: AbortSignal) => Promise<Response>,
+    fallbackTarget: ParsedRepo | null = null
+  ) => {
+    if (isAnalyzing) return;
 
     // Abort previous in-flight requests if any
     if (abortControllerRef.current) {
@@ -233,23 +232,7 @@ export function useRepoAnalysis(): RepoAnalysis {
     setAnalysisSteps([{ ...INITIAL_STEPS[0], status: 'active' }, ...INITIAL_STEPS.slice(1)]);
 
     try {
-      // 1. Submit asynchronous analysis request
-      const payload: Record<string, any> = {
-        url: submitUrl,
-      };
-      if (forceRebuild) {
-        payload.force_rebuild = true;
-      }
-      if (branch) {
-        payload.branch = branch;
-      }
-
-      const response = await fetch(apiUrl('/api/v1/analyze'), {
-        method: 'POST',
-        headers: getApiHeaders(),
-        body: JSON.stringify(payload),
-        signal: abortController.signal,
-      });
+      const response = await requestInit(abortController.signal);
 
       if (!response.ok) {
         const errJson = await response.json().catch(() => ({}));
@@ -364,11 +347,11 @@ export function useRepoAnalysis(): RepoAnalysis {
             }
 
             // Fallback navigation from target if known
-            if (target) {
+            if (fallbackTarget) {
               if (typeof window !== 'undefined') {
-                localStorage.setItem('activeRepo', target.slug);
+                localStorage.setItem('activeRepo', fallbackTarget.slug);
               }
-              window.location.href = `/analysis?owner=${target.owner}&repo=${target.repo}`;
+              window.location.href = `/analysis?owner=${fallbackTarget.owner}&repo=${fallbackTarget.repo}`;
               return;
             }
 
@@ -421,6 +404,47 @@ export function useRepoAnalysis(): RepoAnalysis {
     }
   };
 
+  const analyze = async (repoUrl: string, forceRebuild = false) => {
+    if (!repoUrl.trim() || isAnalyzing) return;
+    const target = parseGitHubUrl(repoUrl);
+    const submitUrl = target ? `https://github.com/${target.slug}` : repoUrl.trim();
+    const branch = target?.branch;
+    const payload: Record<string, any> = { url: submitUrl };
+    if (forceRebuild) payload.force_rebuild = true;
+    if (branch) payload.branch = branch;
+
+    await runAnalysisRequest(
+      (signal) =>
+        fetch(apiUrl('/api/v1/analyze'), {
+          method: 'POST',
+          headers: getApiHeaders(),
+          body: JSON.stringify(payload),
+          signal,
+        }),
+      target
+    );
+  };
+
+  const analyzeZip = async (file: File, forceRebuild = false) => {
+    if (!file || isAnalyzing) return;
+    const formData = new FormData();
+    formData.append('file', file);
+    if (forceRebuild) formData.append('force_rebuild', 'true');
+
+    // Omit Content-Type so browser sets multipart/form-data boundary automatically
+    const headers: Record<string, string> = { ...(getApiHeaders() as Record<string, string>) };
+    delete headers['Content-Type'];
+
+    await runAnalysisRequest((signal) =>
+      fetch(apiUrl('/api/v1/analyze/upload'), {
+        method: 'POST',
+        headers,
+        body: formData,
+        signal,
+      })
+    );
+  };
+
   return {
     url,
     setUrl,
@@ -436,5 +460,6 @@ export function useRepoAnalysis(): RepoAnalysis {
     jobStartedAt,
     jobElapsedSeconds,
     analyze,
+    analyzeZip,
   };
 }

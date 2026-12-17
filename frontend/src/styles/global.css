@@ -18,12 +18,12 @@
   --aria-surface-input:    #06070B;
   --aria-surface-glass:    rgba(8, 10, 15, 0.88);
 
-  --aria-hairline:         #20242D;
-  --aria-border:           #20242D;
-  --aria-border-elevated:  #2A303C;
-  --aria-border-strong:    #2A303C;
-  --aria-border-interactive:#353C4B;
-  --aria-border-subtle:    #20242D;
+  --aria-hairline:         rgba(255, 255, 255, 0.08);
+  --aria-border:           rgba(255, 255, 255, 0.09);
+  --aria-border-elevated:  rgba(255, 255, 255, 0.14);
+  --aria-border-strong:    rgba(255, 255, 255, 0.16);
+  --aria-border-interactive:rgba(115, 125, 255, 0.45);
+  --aria-border-subtle:    rgba(255, 255, 255, 0.06);
 
   --aria-text-primary:     #F4F5F7;
   --aria-text-secondary:   #C3C7D0;
@@ -181,23 +181,20 @@ html.dark, html { color-scheme: dark; }
 @layer components {
   /* Surface containers — quiet, restrained */
   .card {
-    border: 1px solid rgba(255, 255, 255, 0.05);
-    background-color: var(--surface-1);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background-color: rgba(8, 10, 15, 0.65);
     border-radius: 0.5rem;
-    box-shadow: var(--shadow-card);
   }
   .card-padded { @apply card p-6; }
   .card-flat {
-    border: 1px solid rgba(255, 255, 255, 0.035);
-    background-color: rgba(8, 9, 13, 0.7);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    background-color: rgba(6, 7, 11, 0.65);
     border-radius: 0.375rem;
   }
   .instrument-panel {
-    border: 1px solid rgba(255, 255, 255, 0.06);
-    background: linear-gradient(180deg, rgba(13, 14, 20, 0.8) 0%, rgba(8, 9, 13, 0.95) 100%);
-    backdrop-filter: blur(16px);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background-color: rgba(8, 10, 15, 0.72);
     border-radius: 0.5rem;
-    box-shadow: var(--shadow-float);
   }
 
   /* Section titles & editorial markers */
@@ -4512,4 +4509,225 @@ html:not([data-scene='statement']) .statement-drift {
 
 .chaos-active-beacon {
   animation: chaosBeacon 1.8s ease-in-out infinite;
+}
+
+/* ── Luxury Pitch-Black Space Glassmorphism & Constellation Animations ─────── */
+.space-canvas-root {
+  background-color: #000000;
+}
+
+.luxury-glass {
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.085) 0%,
+    rgba(255, 255, 255, 0.028) 45%,
+    rgba(255, 255, 255, 0.015) 100%
+  );
+  backdrop-filter: blur(28px) saturate(120%);
+  -webkit-backdrop-filter: blur(28px) saturate(120%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.22),
+    0 24px 64px -16px rgba(0, 0, 0, 0.9);
+}
+
+.luxury-glass-card {
+  background: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.065) 0%,
+    rgba(255, 255, 255, 0.018) 100%
+  );
+  backdrop-filter: blur(24px) saturate(120%);
+  -webkit-backdrop-filter: blur(24px) saturate(120%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.18);
+  transition: border-color 300ms ease, background 300ms ease, transform 300ms ease, box-shadow 300ms ease;
+}
+
+.luxury-glass-card:hover {
+  background: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.105) 0%,
+    rgba(255, 255, 255, 0.03) 100%
+  );
+  border-color: rgba(255, 255, 255, 0.28);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.28),
+    0 18px 44px -14px rgba(255, 255, 255, 0.10);
+  transform: translateY(-2px);
+}
+
+@keyframes starBlink {
+  0%, 100% {
+    opacity: 0.35;
+    transform: scale(0.82);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.22);
+  }
+}
+
+@keyframes starHalo {
+  0%, 100% {
+    opacity: 0.12;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(1.35);
+  }
+}
+
+@keyframes constellationDraw {
+  from {
+    stroke-dashoffset: 320;
+    opacity: 0.15;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 0.72;
+  }
+}
+
+@keyframes pipelinePulse {
+  0% {
+    transform: translateX(-100%);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.9;
+  }
+  80% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateX(400%);
+    opacity: 0;
+  }
+}
+
+.animate-star-blink {
+  animation: starBlink 3.2s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.animate-star-halo {
+  animation: starHalo 3.8s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.animate-constellation-line {
+  stroke-dasharray: 320;
+  animation: constellationDraw 1.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-pipeline-pulse {
+  animation: pipelinePulse 3.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* ── Cinematic Pixel-Vanish & Wipe Transitions ────────────────────────────── */
+@keyframes pixelVanishOut {
+  0% {
+    opacity: 1;
+    filter: blur(0px);
+    transform: translate3d(0, 0, 0) scale(1);
+    clip-path: inset(0 0 0 0);
+  }
+  45% {
+    opacity: 0.55;
+    filter: blur(3px) contrast(140%);
+    transform: translate3d(-8px, -6px, 0) scale(0.985);
+    clip-path: inset(0 18% 0 0);
+  }
+  100% {
+    opacity: 0;
+    filter: blur(12px) contrast(180%);
+    transform: translate3d(-24px, -16px, 0) scale(0.95);
+    clip-path: inset(0 100% 0 0);
+  }
+}
+
+@keyframes pixelMaterializeIn {
+  0% {
+    opacity: 0;
+    filter: blur(12px) contrast(160%);
+    transform: translate3d(24px, 12px, 0) scale(0.96);
+    clip-path: inset(0 0 0 100%);
+  }
+  55% {
+    opacity: 0.82;
+    filter: blur(2.5px) contrast(115%);
+    transform: translate3d(4px, 2px, 0) scale(0.995);
+    clip-path: inset(0 0 0 12%);
+  }
+  100% {
+    opacity: 1;
+    filter: blur(0px) contrast(100%);
+    transform: translate3d(0, 0, 0) scale(1);
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@keyframes pixelTextDissolve {
+  0% {
+    opacity: 1;
+    filter: blur(0px);
+    letter-spacing: inherit;
+    transform: translateY(0);
+  }
+  100% {
+    opacity: 0;
+    filter: blur(10px);
+    letter-spacing: 0.09em;
+    transform: translateY(-12px);
+  }
+}
+
+@keyframes pixelTextReform {
+  0% {
+    opacity: 0;
+    filter: blur(10px);
+    letter-spacing: 0.08em;
+    transform: translateY(14px);
+  }
+  100% {
+    opacity: 1;
+    filter: blur(0px);
+    letter-spacing: inherit;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pixelMoteDrift {
+  0% {
+    opacity: 0.95;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--dx, -28px), var(--dy, -36px), 0) scale(0.2);
+  }
+}
+
+.cinematic-stage-exit {
+  animation: pixelVanishOut 500ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+.cinematic-stage-enter {
+  animation: pixelMaterializeIn 620ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.cinematic-text-exit {
+  animation: pixelTextDissolve 420ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+.cinematic-text-enter {
+  animation: pixelTextReform 580ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.pixel-mote {
+  animation: pixelMoteDrift 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }

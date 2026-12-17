@@ -64,7 +64,7 @@ def test_dispatch_returning_false_results_in_503_and_failed_state(client):
         response = client.post("/api/v1/analyze", json=payload)
         assert response.status_code == 503
         data = response.json()
-        assert data["detail"] == "Analysis worker is currently unavailable."
+        assert "Analysis service unavailable" in data["detail"]
 
         mock_executor.spawn_analysis.assert_called_once()
         job_id = mock_executor.spawn_analysis.call_args.kwargs["job_id"]
@@ -72,9 +72,9 @@ def test_dispatch_returning_false_results_in_503_and_failed_state(client):
         state = get_job_state(job_id)
         assert state is not None
         assert state["status"] == "failed"
-        assert state["message"] == "Failed to queue analysis job"
+        assert "queue" in state["message"].lower()
         assert state["error"] is not None
-        assert "Stage:" in state["error"]
+        assert "rejected" in state["error"].lower()
 
 
 def test_dispatch_exception_results_in_503_and_failed_state(client):
@@ -95,7 +95,7 @@ def test_dispatch_exception_results_in_503_and_failed_state(client):
         response = client.post("/api/v1/analyze", json=payload)
         assert response.status_code == 503
         data = response.json()
-        assert data["detail"] == "Analysis worker is currently unavailable."
+        assert "Analysis service unavailable" in data["detail"]
         # Verify secret token is NOT leaked in HTTP response
         assert "super_secret_sas_token" not in str(data)
         assert "secret-account" not in str(data)
@@ -106,7 +106,7 @@ def test_dispatch_exception_results_in_503_and_failed_state(client):
         state = get_job_state(job_id)
         assert state is not None
         assert state["status"] == "failed"
-        assert state["message"] == "Failed to queue analysis job"
+        assert "queue" in state["message"].lower()
         assert state["error"] is not None
         # Verify sanitized error format and no secret leaks
         assert "Stage: Analysis Pipeline" in state["error"]

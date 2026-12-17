@@ -42,13 +42,16 @@ export default defineConfig({
     }),
   ],
   vite: {
+    resolve: {
+      dedupe: ['react', 'react-dom'],
+    },
     server: {
       watch: {
         ignored: ['**/.vercel/**', '**/dist/**', '**/.astro/**'],
       },
     },
     optimizeDeps: {
-      include: ['reactflow', 'dagre', 'react-markdown', 'remark-gfm', 'lucide-react', 'framer-motion'],
+      include: ['react', 'react-dom', 'react/jsx-runtime', 'reactflow', 'dagre', 'react-markdown', 'remark-gfm', 'lucide-react'],
     },
     build: {
       rollupOptions: {
@@ -63,9 +66,6 @@ export default defineConfig({
               }
               if (id.includes('lucide-react')) {
                 return 'vendor-icons';
-              }
-              if (id.includes('framer-motion')) {
-                return 'vendor-motion';
               }
             }
           },

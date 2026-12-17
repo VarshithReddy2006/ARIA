@@ -1,5 +1,7 @@
 ---
 import Navbar from '../components/Navbar.astro';
+import ApiKeysModal from '../components/ApiKeysModal';
+import ProjectInfoModal from '../components/ProjectInfoModal';
 import '../styles/global.css';
 
 interface Props {
@@ -14,6 +16,7 @@ const {
 
 const year = new Date().getFullYear();
 const canonical = Astro.url.href;
+const isLanding = Astro.url.pathname === '/' || Astro.url.pathname === '';
 ---
 
 <!DOCTYPE html>
@@ -64,7 +67,7 @@ const canonical = Astro.url.href;
       Skip to main content
     </a>
 
-    <div id="sticky-header-shell" class="sticky top-0 z-50 w-full">
+    <div id="sticky-header-shell" class={isLanding ? 'fixed top-0 left-0 right-0 z-50 w-full' : 'sticky top-0 z-50 w-full'}>
       <Navbar />
     </div>
 
@@ -72,14 +75,48 @@ const canonical = Astro.url.href;
       <slot />
     </main>
 
-    <footer class="w-full border-t border-white/[0.08] py-6 mt-16 bg-surface-1/40 backdrop-blur-sm">
-      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row justify-between items-center gap-3 text-xs text-text-muted font-mono tracking-wider">
-        <p class="text-text-muted hover:text-text transition-colors duration-200">© {year} ARIA</p>
-        <p class="flex items-center gap-2 text-text-muted hover:text-text transition-colors duration-200">
-          <span class="inline-block h-1.5 w-1.5 rounded-full bg-primary shadow-[0_0_8px_rgba(94,106,210,0.6)]" aria-hidden="true"></span>
-          REPOSITORY INTELLIGENCE
-        </p>
-      </div>
-    </footer>
+    <ApiKeysModal client:load />
+    <ProjectInfoModal client:load />
+
+    {!isLanding && (
+      <footer class="w-full border-t border-white/[0.08] py-3 mt-10 bg-[#030407]">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-wrap items-center justify-between gap-3 text-[11px] text-[#818895] font-mono">
+          <span class="truncate">
+            © {year} ARIA · Built by <span class="text-[#C3C7D0]">Varshith Reddy</span>
+          </span>
+          <div class="flex items-center gap-4 shrink-0">
+            <button
+              type="button"
+              onclick="window.dispatchEvent(new CustomEvent('aria-open-project-info', { detail: { tab: 'about' } }))"
+              class="hover:text-[#F4F5F7] transition-colors cursor-pointer"
+            >
+              About
+            </button>
+            <button
+              type="button"
+              onclick="window.dispatchEvent(new CustomEvent('aria-open-project-info', { detail: { tab: 'limits' } }))"
+              class="hover:text-[#F4F5F7] transition-colors cursor-pointer"
+            >
+              Strengths &amp; Limits
+            </button>
+            <button
+              type="button"
+              onclick="window.dispatchEvent(new CustomEvent('aria-open-project-info', { detail: { tab: 'faq' } }))"
+              class="hover:text-[#F4F5F7] transition-colors cursor-pointer"
+            >
+              FAQ
+            </button>
+            <a
+              href="https://github.com/VarshithReddy2006/ARIA"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="hover:text-[#F4F5F7] transition-colors"
+            >
+              GitHub
+            </a>
+          </div>
+        </div>
+      </footer>
+    )}
   </body>
 </html>

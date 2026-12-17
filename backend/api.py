@@ -33,6 +33,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from backend.logging_middleware import RequestIdMiddleware
 from backend.security_middleware import RateLimitMiddleware
 from backend.metrics_middleware import MetricsMiddleware
+from backend.byok_context import ByokContextMiddleware
 
 # ---------------------------------------------------------------------------
 # Application
@@ -45,7 +46,6 @@ async def lifespan(app: FastAPI):
     from backend.settings import settings
     from backend.logging_config import configure_logging
     from storage.migrations import run_migrations
-    from ria.container import build_container
 
     # 1. Configure logging on application startup
     configure_logging(log_level=settings.log_level, log_format=settings.log_format)
@@ -56,16 +56,10 @@ async def lifespan(app: FastAPI):
 
     _load_analysis_store()
 
-    # 4. Initialize RIA Composition Root Container
-    container = build_container(run_migrations=False)
-    app.state.container = container
-    app.state.git = container.git
-    app.state.parser_service = container.parser_service
-    app.state.repository_manager = container.repository_manager
-    app.state.ingestion_service = container.ingestion_service
+    # 4. Warm up high-impact services in background so startup doesn't block
+    import threading
 
-    # 5. Warm up high-impact services
-    _warmup_services()
+    threading.Thread(target=_warmup_services, daemon=True).start()
     # 6. Validate LLM providers during startup before serving traffic
     await validate_llm_providers()
 
@@ -78,12 +72,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
-        # Cleanup container and database resources on shutdown
-        if hasattr(app.state, "container") and app.state.container:
-            try:
-                app.state.container.close()
-            except Exception:
-                pass
+        pass
 
 
 app = FastAPI(
@@ -104,10 +93,16 @@ from backend.security_middleware import APIKeyMiddleware  # noqa: E402
 _cors_origins = [settings.frontend_url]
 if settings.app_env != "production":
     # Development convenience: allow common local frontend dev server origins.
-    if "localhost:4321" not in settings.frontend_url:
-        _cors_origins.append("http://localhost:4321")
-    if "localhost:5173" not in settings.frontend_url:
-        _cors_origins.append("http://localhost:5173")
+    for dev_origin in (
+        "http://localhost:4321",
+        "http://127.0.0.1:4321",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+    ):
+        if dev_origin not in _cors_origins:
+            _cors_origins.append(dev_origin)
 
 app.add_middleware(
     APIKeyMiddleware,
@@ -138,14 +133,28 @@ for internal_host in ("api", "frontend", "localhost", "127.0.0.1"):
     if internal_host not in _allowed_hosts and "*" not in _allowed_hosts:
         _allowed_hosts.append(internal_host)
 
+app.add_middleware(ByokContextMiddleware)
 app.add_middleware(HealthExemptTrustedHostMiddleware, allowed_hosts=_allowed_hosts)
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
+    allow_origin_regex=(
+        r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$|^https://[a-zA-Z0-9-]+\.vercel\.app$"
+    ),
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "Authorization", "X-API-Key", "X-Request-ID"],
+    allow_headers=[
+        "Content-Type",
+        "Authorization",
+        "X-API-Key",
+        "X-Request-ID",
+        "X-GitHub-Token",
+        "X-Gemini-Key",
+        "X-Nvidia-Key",
+        "X-Nvidia-Base-Url",
+        "X-Llm-Provider",
+    ],
 )
 
 
@@ -289,23 +298,13 @@ from backend.routers.health import router as health_router  # noqa: E402
 from backend.routers.repositories import router as repositories_router  # noqa: E402
 from backend.routers.chat import router as chat_router, graph_rag_router  # noqa: E402
 from backend.routers.architecture import router as architecture_router  # noqa: E402
-from backend.routers.graph import router as graph_router  # noqa: E402
 from backend.routers.symbols import router as symbols_router  # noqa: E402
 from backend.routers.pr import router as pr_router  # noqa: E402
-from backend.routers.git_history import router as git_history_router  # noqa: E402
-from backend.routers.call_graph import router as call_graph_router  # noqa: E402
-from backend.routers.api_surface import router as api_surface_router  # noqa: E402
 from backend.routers.metrics import router as metrics_router  # noqa: E402
-from backend.routers.report import router as report_router  # noqa: E402
 from backend.routers.twin import router as twin_router  # noqa: E402
 from backend.routers.knowledge_graph import router as knowledge_graph_router  # noqa: E402
 from backend.routers.retrieval import router as retrieval_router  # noqa: E402
 from backend.routers.reasoning import router as reasoning_router  # noqa: E402
-from backend.routers.memory import router as memory_router  # noqa: E402
-from backend.routers.inspection import router as inspection_router  # noqa: E402
-from backend.routers.monitoring import router as monitoring_router  # noqa: E402
-from backend.routers.advisor import router as advisor_router  # noqa: E402
-from backend.routers.execution import router as execution_router  # noqa: E402
 from backend.routers.workspace import router as workspace_router  # noqa: E402
 
 
@@ -349,24 +348,14 @@ app.include_router(health_router, prefix="/api/v1")
 app.include_router(repositories_router, prefix="/api/v1")
 app.include_router(chat_router, prefix="/api/v1")
 app.include_router(architecture_router, prefix="/api/v1")
-app.include_router(graph_router, prefix="/api/v1")
 app.include_router(symbols_router, prefix="/api/v1")
 app.include_router(pr_router, prefix="/api/v1")
-app.include_router(git_history_router, prefix="/api/v1")
-app.include_router(call_graph_router, prefix="/api/v1")
-app.include_router(api_surface_router, prefix="/api/v1")
 app.include_router(metrics_router, prefix="/api/v1")
-app.include_router(report_router, prefix="/api/v1")
 app.include_router(twin_router, prefix="/api/v1")
 app.include_router(knowledge_graph_router, prefix="/api/v1")
 app.include_router(retrieval_router, prefix="/api/v1")
 app.include_router(reasoning_router, prefix="/api/v1")
 app.include_router(graph_rag_router, prefix="/api/v1")
-app.include_router(memory_router, prefix="/api/v1")
-app.include_router(inspection_router, prefix="/api/v1")
-app.include_router(monitoring_router, prefix="/api/v1")
-app.include_router(advisor_router, prefix="/api/v1")
-app.include_router(execution_router, prefix="/api/v1")
 app.include_router(workspace_router, prefix="/api/v1")
 
 # ---------------------------------------------------------------------------

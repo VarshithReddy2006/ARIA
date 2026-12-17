@@ -19,7 +19,6 @@ import threading
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Type
 
 from fastapi import Request
-from ria.container import Container, build_container
 
 from backend.settings import settings
 from storage import JsonSnapshotStore
@@ -36,20 +35,13 @@ if TYPE_CHECKING:
     from memory.chroma_store import ChromaStore
     from memory.qdrant_store import QdrantStore
     from memory.vector_store import VectorStore
-    from services.advisor import AdvisorService
-    from services.api_surface_service import APISurfaceService
     from services.arch_context_service import ArchContextService
     from services.architecture_drift_service import ArchitectureDriftService
     from services.architecture_service import ArchitectureService
-    from services.breaking_change_analyzer import BreakingChangeAnalyzer
-    from services.call_graph_service import CallGraphService
     from services.chunking_service import CodeChunker
-    from services.continuous_monitoring import ContinuousMonitoringService
     from services.dead_code_service import DeadCodeService
     from services.embedding_service import EmbeddingService
     from services.reasoning_engine import EngineeringReasoningEngine
-    from services.execution_planner import ExecutionPlannerService
-    from services.git_history_service import GitHistoryService
     from services.github_service import GitHubService
     from services.graph_rag import GraphRAGService
     from services.graph_serializer import GraphSerializer
@@ -57,12 +49,8 @@ if TYPE_CHECKING:
     from services.impact_analysis_service import ImpactAnalysisService
     from services.knowledge_graph_builder import RepositoryKnowledgeGraphBuilder
     from services.knowledge_graph_navigator import RepositoryKnowledgeGraphNavigator
-    from services.memory_service import EngineeringMemoryService
     from services.pr_intelligence_service import PRIntelligenceService
     from services.reading_order_service import ReadingOrderService
-    from services.report.composer import ReportComposer
-    from services.report.renderer import HTMLRenderer, MarkdownRenderer, PDFRenderer
-    from services.repository_inspector import RepositoryInspector
     from services.retrieval_engine import StructuralRetrievalEngine
     from services.retrieval_service import RetrievalService
     from services.symbol_service import SymbolService
@@ -661,55 +649,6 @@ def _get_or_create(name: str, factory_fn) -> Any:
 
 
 # ---------------------------------------------------------------------------
-# RIA Composition Root Container Integration
-# ---------------------------------------------------------------------------
-_GLOBAL_CONTAINER: Optional[Container] = None
-_CONTAINER_LOCK = threading.Lock()
-
-
-def get_container(request: Request = None) -> Container:
-    """FastAPI dependency to retrieve the application Container from request.app.state."""
-    if (
-        request is not None
-        and hasattr(request, "app")
-        and hasattr(request.app.state, "container")
-    ):
-        return request.app.state.container
-
-    global _GLOBAL_CONTAINER
-    if _GLOBAL_CONTAINER is None:
-        with _CONTAINER_LOCK:
-            if _GLOBAL_CONTAINER is None:
-                _GLOBAL_CONTAINER = build_container(run_migrations=False)
-    return _GLOBAL_CONTAINER
-
-
-def get_git_client(request: Request = None):
-    container = get_container(request)
-    return container.git
-
-
-def get_parser_service(request: Request = None):
-    container = get_container(request)
-    return container.parser_service
-
-
-def get_repository_manager(request: Request = None):
-    container = get_container(request)
-    return container.repository_manager
-
-
-def get_ingestion_service(request: Request = None):
-    container = get_container(request)
-    return container.ingestion_service
-
-
-def get_commit_resolver(request: Request = None):
-    container = get_container(request)
-    return container.commit_resolver
-
-
-# ---------------------------------------------------------------------------
 # Dependency Getters / Factories
 # ---------------------------------------------------------------------------
 def get_snapshot_store() -> JsonSnapshotStore:
@@ -726,9 +665,6 @@ def get_analysis_registry() -> AnalysisRegistry:
     def _create_registry():
         from services.symbol_service import SymbolService
         from services.architecture_service import ArchitectureService
-        from services.call_graph_service import CallGraphService
-        from services.git_history_service import GitHistoryService
-        from services.api_surface_service import APISurfaceService
 
         reg = AnalysisRegistry()
         reg.register(
@@ -744,27 +680,6 @@ def get_analysis_registry() -> AnalysisRegistry:
             dependencies=["Symbol Index"],
             outputs=["graphs/dependency"],
             schema_version=ArchitectureService.get_schema_version(),
-        )
-        reg.register(
-            "Call Graph",
-            CallGraphService,
-            dependencies=["Symbol Index", "Dependency Graph"],
-            outputs=["graphs/call", "call_graphs"],
-            schema_version=CallGraphService.get_schema_version(),
-        )
-        reg.register(
-            "Git History",
-            GitHistoryService,
-            dependencies=["Dependency Graph"],
-            outputs=["churn"],
-            schema_version=GitHistoryService.get_schema_version(),
-        )
-        reg.register(
-            "API Surface",
-            APISurfaceService,
-            dependencies=["Symbol Index", "Dependency Graph"],
-            outputs=["api_surface"],
-            schema_version=APISurfaceService.get_schema_version(),
         )
         return reg
 
@@ -906,8 +821,6 @@ def get_impact_analysis_service() -> ImpactAnalysisService:
             architecture_service=get_architecture_service(),
             graph_service=get_graph_service(),
             symbol_service=get_symbol_service(),
-            call_graph_service=get_call_graph_service(),
-            api_surface_service=get_api_surface_service(),
         ),
     )
 
@@ -969,82 +882,6 @@ def get_dead_code_service() -> DeadCodeService:
     )
 
 
-def get_git_history_service() -> GitHistoryService:
-    from services.git_history_service import GitHistoryService
-
-    return _get_or_create(
-        "git_history_service",
-        lambda: GitHistoryService(
-            github_service=get_github_service(),
-            graph_service=get_graph_service(),
-        ),
-    )
-
-
-def get_call_graph_service() -> CallGraphService:
-    from services.call_graph_service import CallGraphService
-
-    return _get_or_create(
-        "call_graph_service",
-        lambda: CallGraphService(
-            symbol_service=get_symbol_service(),
-            graph_service=get_graph_service(),
-        ),
-    )
-
-
-def get_api_surface_service() -> APISurfaceService:
-    from services.api_surface_service import APISurfaceService
-
-    return _get_or_create(
-        "api_surface_service",
-        lambda: APISurfaceService(
-            symbol_service=get_symbol_service(),
-            architecture_service=get_architecture_service(),
-        ),
-    )
-
-
-def get_breaking_change_analyzer() -> Type[BreakingChangeAnalyzer]:
-    from services.breaking_change_analyzer import BreakingChangeAnalyzer
-
-    return BreakingChangeAnalyzer
-
-
-def get_report_composer() -> ReportComposer:
-    from services.report.composer import ReportComposer
-
-    return _get_or_create(
-        "report_composer",
-        lambda: ReportComposer(
-            store=ANALYSIS_STORE,
-            symbol_service=get_symbol_service(),
-            call_graph_service=get_call_graph_service(),
-            dead_code_service=get_dead_code_service(),
-            git_history_service=get_git_history_service(),
-            graph_service=get_graph_service(),
-        ),
-    )
-
-
-def get_html_renderer() -> HTMLRenderer:
-    from services.report.renderer import HTMLRenderer
-
-    return _get_or_create("html_renderer", lambda: HTMLRenderer())
-
-
-def get_markdown_renderer() -> MarkdownRenderer:
-    from services.report.renderer import MarkdownRenderer
-
-    return _get_or_create("markdown_renderer", lambda: MarkdownRenderer())
-
-
-def get_pdf_renderer() -> PDFRenderer:
-    from services.report.renderer import PDFRenderer
-
-    return _get_or_create("pdf_renderer", lambda: PDFRenderer())
-
-
 def get_repository_twin_builder() -> RepositoryTwinBuilder:
     from services.twin_builder import RepositoryTwinBuilder
 
@@ -1055,7 +892,6 @@ def get_repository_twin_builder() -> RepositoryTwinBuilder:
             symbol_service=get_symbol_service(),
             graph_service=get_graph_service(),
             architecture_service=get_architecture_service(),
-            report_composer=get_report_composer(),
             dead_code_service=get_dead_code_service(),
             github_service=get_github_service(),
             snapshot_store=get_snapshot_store(),
@@ -1133,54 +969,6 @@ def get_graph_rag_service() -> GraphRAGService:
     )
 
 
-def get_engineering_memory_service() -> EngineeringMemoryService:
-    from services.memory_service import EngineeringMemoryService
-
-    return _get_or_create(
-        "engineering_memory_service",
-        lambda: EngineeringMemoryService(),
-    )
-
-
-def get_repository_inspector() -> RepositoryInspector:
-    from services.repository_inspector import RepositoryInspector
-
-    return _get_or_create(
-        "repository_inspector",
-        lambda: RepositoryInspector(),
-    )
-
-
-def get_continuous_monitoring_service() -> ContinuousMonitoringService:
-    from services.continuous_monitoring import (
-        ContinuousMonitoringService,
-        ImmediatePolicy,
-    )
-
-    return _get_or_create(
-        "continuous_monitoring_service",
-        lambda: ContinuousMonitoringService(
-            repository_inspector=get_repository_inspector(),
-            default_policy=ImmediatePolicy(),
-        ),
-    )
-
-
-def get_advisor_service() -> AdvisorService:
-    from services.advisor import AdvisorService
-
-    return _get_or_create("advisor_service", lambda: AdvisorService())
-
-
-def get_execution_planner_service() -> ExecutionPlannerService:
-    from services.execution_planner import ExecutionPlannerService
-
-    return _get_or_create(
-        "execution_planner_service",
-        lambda: ExecutionPlannerService(),
-    )
-
-
 def get_workspace_service() -> WorkspaceService:
     from services.workspace import WorkspaceCoordinator, WorkspaceService
 
@@ -1188,11 +976,6 @@ def get_workspace_service() -> WorkspaceService:
         coord = WorkspaceCoordinator(
             twin_builder=get_repository_twin_builder(),
             knowledge_graph_builder=get_repository_knowledge_graph_builder(),
-            repository_inspector=get_repository_inspector(),
-            engineering_memory_service=get_engineering_memory_service(),
-            continuous_monitoring_service=get_continuous_monitoring_service(),
-            advisor_service=get_advisor_service(),
-            execution_planner_service=get_execution_planner_service(),
         )
         return WorkspaceService(coord)
 
@@ -1210,10 +993,7 @@ def get_retrieval_pipeline() -> Any:
             symbol_service=get_symbol_service(),
             reading_order_service=get_reading_order_service(),
             impact_analysis_service=get_impact_analysis_service(),
-            api_surface_service=get_api_surface_service(),
-            call_graph_service=get_call_graph_service(),
             dead_code_service=get_dead_code_service(),
-            git_history_service=get_git_history_service(),
             pr_intelligence_service=get_pr_intelligence_service(),
         )
 
@@ -1230,30 +1010,15 @@ def get_retrieval_pipeline() -> Any:
 def get_service_by_class(cls: Type[Any]) -> Optional[Any]:
     from services.symbol_service import SymbolService
     from services.architecture_service import ArchitectureService
-    from services.call_graph_service import CallGraphService
-    from services.git_history_service import GitHistoryService
-    from services.api_surface_service import APISurfaceService
 
     if cls == SymbolService:
         return get_symbol_service()
     if cls == ArchitectureService:
         return get_architecture_service()
-    if cls == CallGraphService:
-        return get_call_graph_service()
-    if cls == GitHistoryService:
-        return get_git_history_service()
-    if cls == APISurfaceService:
-        return get_api_surface_service()
     return None
 
 
 _GETTERS = {
-    "container": get_container,
-    "git_client": get_git_client,
-    "parser_service": get_parser_service,
-    "repository_manager": get_repository_manager,
-    "ingestion_service": get_ingestion_service,
-    "commit_resolver": get_commit_resolver,
     "snapshot_store": get_snapshot_store,
     "analysis_cache": get_analysis_cache,
     "analysis_registry": get_analysis_registry,
@@ -1275,14 +1040,6 @@ _GETTERS = {
     "pr_intelligence_service": get_pr_intelligence_service,
     "architecture_drift_service": get_architecture_drift_service,
     "dead_code_service": get_dead_code_service,
-    "git_history_service": get_git_history_service,
-    "call_graph_service": get_call_graph_service,
-    "api_surface_service": get_api_surface_service,
-    "breaking_change_analyzer": get_breaking_change_analyzer,
-    "report_composer": get_report_composer,
-    "html_renderer": get_html_renderer,
-    "markdown_renderer": get_markdown_renderer,
-    "pdf_renderer": get_pdf_renderer,
     "repository_twin_builder": get_repository_twin_builder,
     "repository_twin_navigator": get_repository_twin_navigator,
     "repository_knowledge_graph_builder": get_repository_knowledge_graph_builder,
@@ -1290,11 +1047,6 @@ _GETTERS = {
     "structural_retrieval_engine": get_structural_retrieval_engine,
     "engineering_reasoning_engine": get_engineering_reasoning_engine,
     "graph_rag_service": get_graph_rag_service,
-    "engineering_memory_service": get_engineering_memory_service,
-    "repository_inspector": get_repository_inspector,
-    "continuous_monitoring_service": get_continuous_monitoring_service,
-    "advisor_service": get_advisor_service,
-    "execution_planner_service": get_execution_planner_service,
     "workspace_service": get_workspace_service,
     "retrieval_pipeline": get_retrieval_pipeline,
 }
@@ -1327,17 +1079,6 @@ _CLASS_EXPORTS = {
         "ArchitectureDriftService",
     ),
     "DeadCodeService": ("services.dead_code_service", "DeadCodeService"),
-    "GitHistoryService": ("services.git_history_service", "GitHistoryService"),
-    "CallGraphService": ("services.call_graph_service", "CallGraphService"),
-    "APISurfaceService": ("services.api_surface_service", "APISurfaceService"),
-    "BreakingChangeAnalyzer": (
-        "services.breaking_change_analyzer",
-        "BreakingChangeAnalyzer",
-    ),
-    "ReportComposer": ("services.report.composer", "ReportComposer"),
-    "HTMLRenderer": ("services.report.renderer", "HTMLRenderer"),
-    "MarkdownRenderer": ("services.report.renderer", "MarkdownRenderer"),
-    "PDFRenderer": ("services.report.renderer", "PDFRenderer"),
     "RepositoryTwinBuilder": ("services.twin_builder", "RepositoryTwinBuilder"),
     "RepositoryTwinNavigator": ("services.twin_navigator", "RepositoryTwinNavigator"),
     "RepositoryKnowledgeGraphBuilder": (
@@ -1358,18 +1099,6 @@ _CLASS_EXPORTS = {
     ),
     "ChatPipeline": ("services.graph_rag", "ChatPipeline"),
     "GraphRAGService": ("services.graph_rag", "GraphRAGService"),
-    "EngineeringMemoryService": ("services.memory_service", "EngineeringMemoryService"),
-    "RepositoryInspector": ("services.repository_inspector", "RepositoryInspector"),
-    "ContinuousMonitoringService": (
-        "services.continuous_monitoring",
-        "ContinuousMonitoringService",
-    ),
-    "ImmediatePolicy": ("services.continuous_monitoring", "ImmediatePolicy"),
-    "AdvisorService": ("services.advisor", "AdvisorService"),
-    "ExecutionPlannerService": (
-        "services.execution_planner",
-        "ExecutionPlannerService",
-    ),
     "WorkspaceCoordinator": ("services.workspace", "WorkspaceCoordinator"),
     "WorkspaceService": ("services.workspace", "WorkspaceService"),
 }

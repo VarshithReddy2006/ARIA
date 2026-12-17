@@ -44,32 +44,6 @@ from .dead_code import (
     DeadCodeRequest,
     DeadCodeResult,
 )
-from .call_graph import (
-    CallNode,
-    CallEdge,
-    BlastRadiusResult,
-    CallHierarchyNode,
-    CallGraphSummary,
-)
-from .api_surface import (
-    Visibility,
-    ApiKind,
-    ApiStatus,
-    BreakingChangeKind,
-    ClassifiedSymbol,
-    BreakingChange,
-    APISurfaceStats,
-    APISurface,
-)
-from .report import (
-    ScoreBreakdown,
-    ReportMetadata,
-    ArchReportSection,
-    ApiReportSection,
-    HygieneReportSection,
-    OnboardingReportSection,
-    ReportDataModel,
-)
 
 from .build_manifest import BuildManifest
 
@@ -134,26 +108,4 @@ __all__ = [
     "DeadDependencyChain",
     "DeadCodeRequest",
     "DeadCodeResult",
-    # Call Graph Intelligence
-    "CallNode",
-    "CallEdge",
-    "BlastRadiusResult",
-    "CallHierarchyNode",
-    "CallGraphSummary",
-    # API Surface Intelligence
-    "Visibility",
-    "ApiKind",
-    "ApiStatus",
-    "BreakingChangeKind",
-    "ClassifiedSymbol",
-    "BreakingChange",
-    "APISurfaceStats",
-    "APISurface",
-    "ScoreBreakdown",
-    "ReportMetadata",
-    "ArchReportSection",
-    "ApiReportSection",
-    "HygieneReportSection",
-    "OnboardingReportSection",
-    "ReportDataModel",
 ]

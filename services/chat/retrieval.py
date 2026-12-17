@@ -33,6 +33,89 @@ from typing import Any, Dict, List, Optional
 from collections import defaultdict, OrderedDict
 
 from .retrieval_cache import retrieval_cache
+
+
+def _read_repo_file_chunks_from_disk(
+    repo_name: str,
+    rel_file_path: str,
+    max_chars: int = 12000,
+    chunk_lines: int = 120,
+) -> List[Dict[str, Any]]:
+    """Fallback: read verbatim file lines from the indexed repo's local_path on disk.
+
+    Used when ChromaDB has 0 chunks for a matched file (e.g. test files or files
+    beyond ARIA_MAX_EMBED_CHUNKS) so the LLM always receives real source code
+    instead of hallucinating symbols from file-role metadata.
+    """
+    if not repo_name or not rel_file_path:
+        return []
+    try:
+        import json
+        from core.config import settings
+
+        store_path = getattr(settings, "analysis_store_path", None) or os.path.join(
+            "data", "analysis_store.json"
+        )
+        if not os.path.isfile(store_path):
+            return []
+        with open(store_path, "r", encoding="utf-8") as sf:
+            store_data = json.load(sf)
+
+        entry = store_data.get(repo_name)
+        if not entry:
+            target_lower = repo_name.lower()
+            for k, v in store_data.items():
+                if str(k).lower() == target_lower:
+                    entry = v
+                    break
+        if not entry:
+            return []
+        analysis = entry.get("analysis") or {}
+        metadata = (
+            analysis.get("metadata", {})
+            if isinstance(analysis, dict)
+            else getattr(analysis, "metadata", None) or {}
+        )
+        local_root = metadata.get("local_path")
+        if not local_root or not os.path.isdir(local_root):
+            return []
+
+        norm_rel = rel_file_path.replace("\\", "/").lstrip("/")
+        root_real = os.path.realpath(local_root)
+        candidate = os.path.realpath(os.path.join(root_real, norm_rel))
+        if not (candidate == root_real or candidate.startswith(root_real + os.sep)):
+            return []
+        if not os.path.isfile(candidate):
+            return []
+
+        with open(candidate, "r", encoding="utf-8", errors="replace") as fh:
+            raw = fh.read(max_chars)
+        if not raw.strip():
+            return []
+
+        lines = raw.splitlines()
+        out: List[Dict[str, Any]] = []
+        for idx, start in enumerate(range(0, len(lines), chunk_lines)):
+            end = min(start + chunk_lines, len(lines))
+            snippet = "\n".join(lines[start:end])
+            out.append(
+                {
+                    "id": f"disk:{norm_rel}:{idx}",
+                    "content": snippet,
+                    "metadata": {
+                        "file_path": rel_file_path,
+                        "chunk_id": idx,
+                        "start_line": start + 1,
+                        "end_line": end,
+                        "source": "disk_fallback",
+                    },
+                    "distance": 0.05,
+                }
+            )
+        return out
+    except Exception as exc:
+        logger.debug("Disk fallback failed for %s (%s): %s", rel_file_path, repo_name, exc)
+        return []
 from .retrieval_timer import RetrievalTimer
 
 logger = logging.getLogger(__name__)
@@ -1483,6 +1566,9 @@ def intelligent_retrieve(
             )
             chunks = []
 
+        if not chunks:
+            chunks = _read_repo_file_chunks_from_disk(repo_name, matched_file_path)
+
         # Sort by chunk_id
         chunks.sort(key=lambda c: int(c.get("metadata", {}).get("chunk_id", 0)))
 
@@ -1643,6 +1729,8 @@ def intelligent_retrieve(
                             "distance": 0.05,  # High similarity for direct matches
                         }
                     )
+            else:
+                direct_chunks.extend(_read_repo_file_chunks_from_disk(repo_name, f))
         except Exception as exc:
             logger.warning("Failed direct lookup for %s: %s", f, exc)
 

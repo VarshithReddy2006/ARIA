@@ -27,6 +27,8 @@ import {
   ExternalLink,
   Info,
   Check,
+  History,
+  Plus,
 } from 'lucide-react';
 
 import { tokenizeCode, type Token } from '../../lib/tokenizer';
@@ -104,6 +106,18 @@ const createChatSessionId = (): string =>
 function getChatStorageKey(repo: string): string {
   const normalized = (repo || 'default').trim().toLowerCase();
   return `aria-chat-history:${normalized}`;
+}
+
+interface ChatSession {
+  id: string;
+  title: string;
+  updatedAt: string;
+  messages: Message[];
+}
+
+function getChatSessionsStorageKey(repo: string): string {
+  const normalized = (repo || 'default').trim().toLowerCase();
+  return `aria-chat-sessions:${normalized}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -269,17 +283,14 @@ const Markdown: React.FC<{ content: string; isStreaming: boolean; activeRepo?: s
           const isInline = !match;
           const strVal = String(children).trim();
 
-          // If inline token matches a file path or symbol, make it interactive
+          // If inline token matches a file path or symbol, style it cleanly
           if (isInline && (strVal.includes('/') || strVal.includes('.'))) {
             return (
-              <button
-                type="button"
-                onClick={() => handleNavigate(strVal)}
-                className="bg-surface-3 hover:bg-primary/20 hover:text-primary px-1.5 py-0.5 rounded text-xs text-primary font-mono inline-flex items-center gap-1 transition-colors cursor-pointer border border-white/[0.05]"
-                title={`Inspect ${strVal} in File Graph`}
+              <span
+                className="bg-surface-3 px-1.5 py-0.5 rounded text-[13px] text-primary font-mono inline-flex items-center gap-1 border border-white/[0.06]"
               >
-                <span>{strVal}</span>
-              </button>
+                {strVal}
+              </span>
             );
           }
 
@@ -290,22 +301,22 @@ const Markdown: React.FC<{ content: string; isStreaming: boolean; activeRepo?: s
           );
         },
         table: ({ children }) => (
-          <div className="overflow-x-auto my-3 border border-border rounded-xl bg-surface-1/25 shadow-card max-w-full">
-            <table className="w-full text-left text-xs border-collapse font-sans leading-relaxed">{children}</table>
+          <div className="overflow-x-auto my-3.5 border border-border rounded-xl bg-surface-1/25 shadow-card max-w-full">
+            <table className="w-full text-left text-sm border-collapse font-sans leading-relaxed">{children}</table>
           </div>
         ),
-        thead: ({ children }) => <thead className="bg-surface-2 border-b border-border text-[9px] font-mono font-bold text-text-muted uppercase tracking-wider select-none">{children}</thead>,
+        thead: ({ children }) => <thead className="bg-surface-2 border-b border-border text-[11px] font-mono font-bold text-text-muted uppercase tracking-wider select-none">{children}</thead>,
         tbody: ({ children }) => <tbody className="divide-y divide-border/40 bg-surface-1/10">{children}</tbody>,
         tr: ({ children }) => <tr className="hover:bg-primary/5 transition-colors">{children}</tr>,
         th: ({ children }) => <th className="p-3 font-semibold text-text-muted">{children}</th>,
-        td: ({ children }) => <td className="p-3 text-text/90 font-mono break-all">{children}</td>,
-        ul: ({ children }) => <ul className="list-disc pl-5 my-2 space-y-1.5 font-sans">{children}</ul>,
-        ol: ({ children }) => <ol className="list-decimal pl-5 my-2 space-y-1.5 font-sans">{children}</ol>,
+        td: ({ children }) => <td className="p-3 text-text/90 font-mono text-[13px] break-all">{children}</td>,
+        ul: ({ children }) => <ul className="list-disc pl-5 my-2.5 space-y-2 font-sans">{children}</ul>,
+        ol: ({ children }) => <ol className="list-decimal pl-5 my-2.5 space-y-2 font-sans">{children}</ol>,
         li: ({ children }) => <li className="leading-relaxed">{renderChildrenWithCursor(children)}</li>,
         p: ({ children }) => <p className="leading-relaxed mb-3.5 break-words text-text/95 last:mb-0">{renderChildrenWithCursor(children)}</p>,
-        h1: ({ children }) => <h1 className="text-base font-bold border-b border-border/50 pb-1.5 mt-5 mb-2.5 text-text font-mono uppercase tracking-wider">{children}</h1>,
-        h2: ({ children }) => <h2 className="text-sm font-bold mt-4.5 mb-2 text-text font-mono">{children}</h2>,
-        h3: ({ children }) => <h3 className="text-xs font-bold mt-4 mb-1.5 text-text-muted font-mono">{children}</h3>,
+        h1: ({ children }) => <h1 className="text-lg font-sans font-semibold border-b border-border/50 pb-1.5 mt-5 mb-3 text-text">{children}</h1>,
+        h2: ({ children }) => <h2 className="text-base font-sans font-semibold mt-5 mb-2 text-text">{children}</h2>,
+        h3: ({ children }) => <h3 className="text-[15px] font-sans font-semibold mt-4 mb-1.5 text-text-muted">{children}</h3>,
         blockquote: ({ children }) => <blockquote className="border-l-4 border-primary/40 bg-primary/5 pl-4 py-2.5 my-3 rounded-r-lg italic text-text-muted">{children}</blockquote>,
         a: ({ href, children }) => <a href={href} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline font-semibold">{children}</a>,
       }}
@@ -477,13 +488,13 @@ const ProgressiveEvidencePanel: React.FC<{
             return (
               <div
                 key={item.id || idx}
-                className="border border-white/[0.06] rounded-lg overflow-hidden bg-surface-1/90 transition-all hover:border-primary/30"
+                className="border border-slate-700/60 rounded-lg overflow-hidden bg-surface-1/90 transition-all hover:border-[#737DFF]/50"
               >
                 {/* Row Header Toggle */}
                 <button
                   type="button"
                   onClick={() => toggleItem(item.id)}
-                  className="w-full flex items-center justify-between p-2.5 text-left bg-surface-2/30 hover:bg-surface-2/60 transition-colors focus-visible:outline-none"
+                  className="w-full flex items-center justify-between p-3 text-left bg-surface-2/30 hover:bg-surface-2/60 transition-colors focus-visible:outline-none cursor-pointer"
                 >
                   <div className="flex items-center gap-2 min-w-0 pr-2">
                     {isExpanded ? (
@@ -491,20 +502,13 @@ const ProgressiveEvidencePanel: React.FC<{
                     ) : (
                       <ChevronRight className="h-3.5 w-3.5 text-text-muted shrink-0" />
                     )}
-                    <div className="truncate">
-                      <span className="font-mono text-[11px] font-semibold text-text truncate">
-                        {fileName}
-                      </span>
-                      {dir && (
-                        <span className="font-mono text-[9px] text-text-subtle ml-1.5 truncate">
-                          ({dir}/)
-                        </span>
-                      )}
-                    </div>
+                    <span className="font-mono text-xs font-semibold text-text truncate" title={item.filePath}>
+                      {item.filePath}
+                    </span>
                   </div>
                   <div className="shrink-0 flex items-center gap-2">
                     {item.subsystem && (
-                      <span className="hidden sm:inline font-mono text-[9px] text-text-subtle px-1.5 py-0.5 rounded bg-surface-3/50 border border-white/[0.04]">
+                      <span className="hidden sm:inline font-mono text-[10px] text-text-subtle px-1.5 py-0.5 rounded bg-surface-3/50 border border-slate-700/50">
                         {item.subsystem}
                       </span>
                     )}
@@ -514,47 +518,20 @@ const ProgressiveEvidencePanel: React.FC<{
 
                 {/* Expanded Details */}
                 {isExpanded && (
-                  <div className="p-3 border-t border-white/[0.04] bg-surface-1/40 space-y-2.5 fade-up">
+                  <div className="p-3.5 border-t border-slate-700/40 bg-surface-1/40 space-y-2.5 fade-up">
                     <div className="space-y-1">
-                      <span className="text-[9px] font-mono uppercase tracking-wider text-text-subtle font-bold">
+                      <span className="text-[10px] font-mono uppercase tracking-wider text-text-subtle font-bold">
                         Why this evidence matters
                       </span>
-                      <p className="text-[11px] font-sans text-text/90 leading-relaxed">
+                      <p className="text-xs font-sans text-text/90 leading-relaxed">
                         {item.whyItMatters}
                       </p>
                     </div>
 
-                    <div className="flex items-center justify-between pt-1 text-[10px] font-mono border-t border-white/[0.04] flex-wrap gap-2">
+                    <div className="flex items-center justify-between pt-2 text-[11px] font-mono border-t border-slate-700/40 flex-wrap gap-2">
                       <span className="text-text-subtle">
                         Role: <span className="text-text font-semibold">{item.role}</span>
                       </span>
-
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => handleCopyPath(item.filePath, item.id)}
-                          className="px-2 py-1 rounded bg-surface-3/70 hover:bg-surface-3 text-text-muted hover:text-text transition-colors flex items-center gap-1"
-                        >
-                          {copiedId === item.id ? (
-                            <>
-                              <Check className="h-3 w-3 text-emerald-400" />
-                              <span className="text-emerald-400">Copied</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="h-3 w-3" />
-                              <span>Copy Path</span>
-                            </>
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleNavigateToGraph(item.filePath)}
-                          className="px-2 py-1 rounded bg-primary/10 border border-primary/25 text-primary hover:bg-primary hover:text-white transition-colors flex items-center gap-1 font-semibold"
-                        >
-                          <span>Inspect in Graph →</span>
-                        </button>
-                      </div>
                     </div>
                   </div>
                 )}
@@ -596,6 +573,8 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
   const [copiedAnswerId, setCopiedAnswerId] = useState<string | null>(null);
   const [noRepoError, setNoRepoError] = useState(false);
   const [lastReferencedEntity, setLastReferencedEntity] = useState<string | null>(null);
+  const [sessions, setSessions] = useState<ChatSession[]>([]);
+  const [showHistory, setShowHistory] = useState(false);
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -615,34 +594,107 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
     });
   }, [activeRepo, repoMetadata]);
 
-  // Load persisted chat history for active repository
+  // Load persisted chat history & saved sessions for active repository
   useEffect(() => {
     if (!activeRepo) {
       setMessages([]);
+      setSessions([]);
       return;
     }
     const storageKey = getChatStorageKey(activeRepo);
+    const sessionsKey = getChatSessionsStorageKey(activeRepo);
     try {
-      const stored = localStorage.getItem(storageKey);
-      if (stored) {
-        setMessages(JSON.parse(stored));
-      } else {
-        setMessages([]);
+      const storedMsgsRaw = localStorage.getItem(storageKey);
+      const parsedMsgs: Message[] = storedMsgsRaw ? JSON.parse(storedMsgsRaw) : [];
+      setMessages(parsedMsgs);
+
+      const storedSessionsRaw = localStorage.getItem(sessionsKey);
+      let parsedSessions: ChatSession[] = storedSessionsRaw ? JSON.parse(storedSessionsRaw) : [];
+
+      // Ensure an existing active thread is also represented in sessions history
+      if (parsedMsgs.length > 0 && parsedSessions.length === 0) {
+        const firstUser = parsedMsgs.find((m) => m.sender === 'user');
+        const initialSession: ChatSession = {
+          id: sessionIdRef.current,
+          title: firstUser ? firstUser.text.slice(0, 80) : 'Previous conversation',
+          updatedAt: new Date().toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }),
+          messages: parsedMsgs,
+        };
+        parsedSessions = [initialSession];
+        localStorage.setItem(sessionsKey, JSON.stringify(parsedSessions));
+      } else if (parsedMsgs.length > 0 && parsedSessions.length > 0) {
+        sessionIdRef.current = parsedSessions[0].id;
       }
+
+      setSessions(parsedSessions);
     } catch (e) {
       console.error('Failed to load chat history', e);
       setMessages([]);
+      setSessions([]);
     }
   }, [activeRepo]);
 
-  // Persist chat history changes to localStorage
+  // Persist chat history changes and update active session in localStorage
   const saveChatHistory = (nextMessages: Message[]) => {
     if (!activeRepo || typeof window === 'undefined') return;
     const storageKey = getChatStorageKey(activeRepo);
+    const sessionsKey = getChatSessionsStorageKey(activeRepo);
     try {
       localStorage.setItem(storageKey, JSON.stringify(nextMessages));
+      if (nextMessages.length > 0) {
+        const firstUser = nextMessages.find((m) => m.sender === 'user');
+        const title = firstUser ? firstUser.text.slice(0, 80) : 'Repository chat';
+        const updatedAt = new Date().toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+        const currentId = sessionIdRef.current;
+
+        setSessions((prev) => {
+          const filtered = prev.filter((s) => s.id !== currentId);
+          const updated: ChatSession[] = [
+            { id: currentId, title, updatedAt, messages: nextMessages },
+            ...filtered,
+          ].slice(0, 25);
+          localStorage.setItem(sessionsKey, JSON.stringify(updated));
+          return updated;
+        });
+      }
     } catch (e) {
       console.error('Failed to persist chat history', e);
+    }
+  };
+
+  const handleNewChat = () => {
+    if (isStreaming) handleStop();
+    sessionIdRef.current = createChatSessionId();
+    setMessages([]);
+    setShowHistory(false);
+    if (activeRepo && typeof window !== 'undefined') {
+      localStorage.removeItem(getChatStorageKey(activeRepo));
+    }
+  };
+
+  const handleSelectSession = (session: ChatSession) => {
+    if (isStreaming) handleStop();
+    sessionIdRef.current = session.id;
+    setMessages(session.messages);
+    setShowHistory(false);
+    if (activeRepo && typeof window !== 'undefined') {
+      localStorage.setItem(getChatStorageKey(activeRepo), JSON.stringify(session.messages));
+    }
+  };
+
+  const handleDeleteSession = (sessionId: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!activeRepo || typeof window === 'undefined') return;
+    const sessionsKey = getChatSessionsStorageKey(activeRepo);
+    setSessions((prev) => {
+      const next = prev.filter((s) => s.id !== sessionId);
+      localStorage.setItem(sessionsKey, JSON.stringify(next));
+      return next;
+    });
+    if (sessionIdRef.current === sessionId) {
+      sessionIdRef.current = createChatSessionId();
+      setMessages([]);
+      localStorage.removeItem(getChatStorageKey(activeRepo));
     }
   };
 
@@ -1008,30 +1060,56 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
   };
 
   return (
-    <div className="flex flex-col min-h-[550px] h-full border border-white/[0.07] bg-surface-0/60 rounded-xl overflow-hidden w-full shadow-2xl backdrop-blur-sm">
+    <div className="flex flex-col min-h-[550px] h-full border border-slate-700/60 bg-surface-0/60 rounded-xl overflow-hidden w-full shadow-2xl backdrop-blur-sm">
       {/* Header */}
-      <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/[0.06] bg-surface-1/40 shrink-0 select-none">
-        <div className="flex items-center gap-2">
-          <MessageSquareCode className="h-4 w-4 text-primary" />
-          <span className="mono-label text-text font-semibold tracking-[0.16em] text-xs">
-            REPOSITORY ENGINEERING COPILOT
+      <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-700/50 bg-surface-1/40 shrink-0 select-none">
+        <div className="flex items-center gap-2.5">
+          <MessageSquareCode className="h-4.5 w-4.5 text-primary" />
+          <span className="font-sans text-text font-semibold text-sm">
+            Repository Engineering Copilot
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setShowHistory((prev) => !prev)}
+            className={`text-xs font-sans px-2.5 py-1 rounded-md border flex items-center gap-1.5 transition-colors cursor-pointer ${
+              showHistory
+                ? 'border-[#737DFF]/70 bg-[#737DFF]/20 text-text font-semibold'
+                : 'border-slate-700/60 bg-surface-2/60 text-text-muted hover:text-text hover:border-[#737DFF]/50'
+            }`}
+            title="View previous chats"
+          >
+            <History className="h-3.5 w-3.5" />
+            <span>History{sessions.length > 0 ? ` (${sessions.length})` : ''}</span>
+          </button>
+
+          {messages.length > 0 && (
+            <button
+              type="button"
+              onClick={handleNewChat}
+              className="text-xs font-sans px-2.5 py-1 rounded-md border border-slate-700/60 bg-surface-2/60 text-text-muted hover:text-text hover:border-[#737DFF]/50 flex items-center gap-1.5 transition-colors cursor-pointer"
+              title="Start a new chat"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>New Chat</span>
+            </button>
+          )}
+
           {messages.length > 0 && (
             <button
               type="button"
               onClick={handleClearHistory}
-              className="text-[10.5px] font-mono text-text-subtle hover:text-text hover:underline flex items-center gap-1 mr-1 transition-colors"
-              title="Clear conversation history"
+              className="text-xs font-sans text-text-subtle hover:text-text flex items-center gap-1.5 transition-colors cursor-pointer"
+              title="Clear current chat"
             >
-              <Trash2 className="h-3 w-3" />
+              <Trash2 className="h-3.5 w-3.5" />
               <span>Clear</span>
             </button>
           )}
 
-          <span className="text-[10px] font-mono border border-white/[0.08] text-text-muted px-2.5 py-0.5 rounded-md bg-surface-2 truncate max-w-[200px]">
+          <span className="text-xs font-mono border border-slate-700/60 text-text-muted px-2.5 py-1 rounded-md bg-surface-2 truncate max-w-[200px]">
             {activeRepo || 'no repo'}
           </span>
         </div>
@@ -1043,42 +1121,121 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
           <div className="h-12 w-12 rounded-full bg-amber-500/10 border border-amber-500/25 flex items-center justify-center text-amber-500 select-none">
             <AlertTriangle className="h-6 w-6" />
           </div>
-          <p className="text-sm font-semibold text-text">
+          <p className="text-base font-semibold text-text">
             No active repository found
           </p>
-          <p className="text-xs text-text-muted max-w-xs leading-relaxed font-sans">
+          <p className="text-sm text-text-muted max-w-sm leading-relaxed font-sans">
             Please analyze a repository on the homepage to start asking questions about its codebase.
           </p>
         </div>
       )}
 
-      {/* Empty State Welcome Dashboard with Dynamic Prompts */}
-      {!noRepoError && messages.length === 0 && (
-        <div className="flex-grow flex flex-col items-center justify-center p-6 gap-6 text-center max-w-2xl mx-auto my-auto fade-up">
-          <div className="h-11 w-11 rounded-xl bg-surface-1 border border-white/[0.08] flex items-center justify-center text-primary select-none shadow-card">
-            <Sparkles className="h-5 w-5" />
+      {/* Chat History Panel */}
+      {!noRepoError && showHistory && (
+        <div className="flex-grow overflow-y-auto p-5 sm:p-6 space-y-4">
+          <div className="flex items-center justify-between pb-3 border-b border-slate-700/50">
+            <div>
+              <h2 className="text-base font-sans font-semibold text-text">
+                Chat History
+              </h2>
+              <p className="text-xs font-sans text-text-muted mt-0.5">
+                Saved conversations for {activeRepo}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowHistory(false)}
+              className="text-xs font-sans px-3 py-1.5 rounded-lg border border-slate-700/60 text-text-muted hover:text-text hover:border-[#737DFF]/50 transition-colors cursor-pointer"
+            >
+              Back to Chat
+            </button>
           </div>
-          <div className="space-y-1.5">
-            <h2 className="mono-label text-text font-semibold tracking-[0.16em] text-sm">
-              CHAT WITH {activeRepo}
+
+          {sessions.length === 0 ? (
+            <div className="py-12 text-center space-y-2">
+              <p className="text-sm font-sans text-text-muted">
+                No previous conversations saved yet.
+              </p>
+              <p className="text-xs font-sans text-text-subtle">
+                Your questions and answers will automatically appear here.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {sessions.map((session) => {
+                const isCurrent = session.id === sessionIdRef.current && messages.length > 0;
+                const lastAssistant = [...session.messages].reverse().find((m) => m.sender === 'assistant');
+
+                return (
+                  <div
+                    key={session.id}
+                    onClick={() => handleSelectSession(session)}
+                    className={`p-4 rounded-xl border transition-all cursor-pointer flex flex-col justify-between gap-3 ${
+                      isCurrent
+                        ? 'border-[#737DFF]/70 bg-[#737DFF]/15'
+                        : 'border-slate-700/60 bg-surface-1/50 hover:border-[#737DFF]/50 hover:bg-surface-1/80'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="text-sm font-sans font-semibold text-text line-clamp-2">
+                        {session.title}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={(e) => handleDeleteSession(session.id, e)}
+                        className="p-1 rounded text-text-subtle hover:text-danger transition-colors shrink-0 cursor-pointer"
+                        title="Delete conversation"
+                        aria-label="Delete conversation"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    {lastAssistant && (
+                      <p className="text-xs font-sans text-text-muted line-clamp-2 leading-relaxed">
+                        {lastAssistant.text}
+                      </p>
+                    )}
+
+                    <div className="flex items-center justify-between text-[11px] font-mono text-text-subtle pt-2 border-t border-slate-700/40">
+                      <span>{session.messages.length} messages</span>
+                      <span>{session.updatedAt}</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Empty State Welcome Dashboard with Dynamic Prompts */}
+      {!noRepoError && !showHistory && messages.length === 0 && (
+        <div className="flex-grow flex flex-col items-center justify-center p-6 gap-6 text-center max-w-2xl mx-auto my-auto fade-up">
+          <div className="h-12 w-12 rounded-xl bg-surface-1 border border-white/[0.08] flex items-center justify-center text-primary select-none shadow-card">
+            <Sparkles className="h-6 w-6" />
+          </div>
+          <div className="space-y-2">
+            <h2 className="font-sans text-text font-semibold text-lg sm:text-xl">
+              Ask about {activeRepo}
             </h2>
-            <p className="text-xs text-text-muted leading-relaxed font-sans max-w-md">
-              Ask about execution flows, function callers, change planning, blast radius impact, or architectural bottlenecks. Grounded in AST and dependency graphs.
+            <p className="text-sm text-text-muted leading-relaxed font-sans max-w-lg">
+              Ask how features work, where logic lives, or what a change will impact.
             </p>
           </div>
 
           <div className="w-full text-left mt-2 select-none">
-            <p className="mono-label text-[10px] text-text-subtle uppercase tracking-[0.16em] mb-3 text-center">
-              SUGGESTED ENGINEERING INQUIRIES
+            <p className="text-xs font-sans font-medium text-text-subtle mb-3 text-center">
+              Suggested questions
             </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {dynamicPrompts.map((q) => (
                 <button
                   key={q}
                   onClick={() => handleSend(q)}
-                  className="p-3 text-left rounded-lg border border-white/[0.06] bg-surface-1/50 hover:border-primary/40 hover:bg-surface-1/80 transition-all text-xs font-sans text-text-muted hover:text-text group flex items-start gap-2.5"
+                  className="p-3.5 text-left rounded-xl border border-slate-700/60 bg-surface-1/50 hover:border-[#737DFF]/50 hover:bg-surface-1/80 transition-all text-sm font-sans text-text-muted hover:text-text group flex items-start gap-2.5 cursor-pointer"
                 >
-                  <MessageSquareCode className="h-4 w-4 text-primary/70 shrink-0 mt-0.5 group-hover:text-primary transition-colors" />
+                  <MessageSquareCode className="h-4 w-4 text-primary/70 shrink-0 mt-1 group-hover:text-primary transition-colors" />
                   <span className="leading-relaxed">{q}</span>
                 </button>
               ))}
@@ -1088,21 +1245,23 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
       )}
 
       {/* Message thread */}
-      {!noRepoError && messages.length > 0 && (
-        <div className="flex-grow overflow-y-auto p-5 space-y-5 font-sans text-xs">
+      {!noRepoError && !showHistory && messages.length > 0 && (
+        <div className="flex-grow overflow-y-auto p-5 sm:p-6 space-y-6 font-sans text-sm sm:text-[15px]">
           {messages.map((msg, idx) => {
             const hierarchy = msg.sender === 'assistant' ? parseAnswerHierarchy(msg.text, msg.sources, msg.confidence) : null;
+            const validActionTargets = new Set(['reading_path', 'issues', 'pr_intelligence', 'impact']);
+            const showActionBtn = msg.actionTarget && validActionTargets.has(msg.actionTarget);
 
             return (
               <div
                 key={msg.id}
-                className={`flex gap-3 fade-up ${
+                className={`flex gap-3.5 fade-up ${
                   msg.sender === 'user' ? 'ml-auto flex-row-reverse max-w-[85%]' : 'max-w-[94%]'
                 }`}
               >
                 {/* Avatar */}
                 <div
-                  className={`h-7 w-7 rounded-lg flex items-center justify-center shrink-0 border select-none ${
+                  className={`h-8 w-8 rounded-lg flex items-center justify-center shrink-0 border select-none ${
                     msg.sender === 'user'
                       ? 'bg-primary/15 border-primary/30 text-primary'
                       : msg.isError
@@ -1111,40 +1270,33 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
                   }`}
                 >
                   {msg.sender === 'user' ? (
-                    <User className="h-3.5 w-3.5" />
+                    <User className="h-4 w-4" />
                   ) : (
-                    <Bot className="h-3.5 w-3.5" />
+                    <Bot className="h-4 w-4" />
                   )}
                 </div>
 
                 {/* Bubble + Citations + Actions */}
-                <div className="flex flex-col gap-1.5 min-w-0 flex-1">
-                  {/* Intent indicator if present */}
-                  {msg.sender === 'user' && msg.intent && msg.intent !== 'GENERAL_REPOSITORY' && (
-                    <span className="text-[9.5px] font-mono uppercase text-text-subtle self-end px-1 tracking-wider">
-                      INTENT: {msg.intent.replace('_', ' ')}
-                    </span>
-                  )}
-
+                <div className="flex flex-col gap-2 min-w-0 flex-1">
                   <div
-                    className={`p-3.5 sm:p-4 rounded-xl border leading-relaxed break-words ${
+                    className={`p-4 sm:p-5 rounded-xl border leading-relaxed break-words ${
                       msg.sender === 'user'
                         ? 'bg-[rgba(14,14,18,0.72)] border-[rgba(124,134,232,0.34)] text-[#F4F4F5] shadow-sm backdrop-blur-md'
                         : msg.isError
-                        ? 'bg-danger/5 border-danger/25 text-danger font-mono'
+                        ? 'bg-danger/5 border-danger/25 text-danger font-mono text-sm'
                         : msg.fallbackMode
                         ? 'bg-warn/5 border-warn/25 text-text'
-                        : 'bg-[rgba(14,14,18,0.72)] border-white/[0.07] text-[#F4F4F5] shadow-card backdrop-blur-md'
+                        : 'bg-[rgba(14,14,18,0.72)] border-slate-700/60 text-[#F4F4F5] shadow-card backdrop-blur-md'
                     }`}
                   >
                     {msg.sender === 'user' ? (
-                      <p className="whitespace-pre-wrap leading-relaxed break-words text-text font-sans text-xs sm:text-[13px]">
+                      <p className="whitespace-pre-wrap leading-relaxed break-words text-text font-sans text-sm sm:text-[15px]">
                         {msg.text}
                       </p>
                     ) : msg.text === '' ? (
                       <TypingIndicator />
                     ) : (
-                      <div className="markdown-body font-sans text-xs sm:text-[13px] overflow-hidden max-w-3xl">
+                      <div className="markdown-body font-sans text-sm sm:text-[15px] leading-relaxed overflow-hidden max-w-4xl">
                         <Markdown
                           content={msg.text}
                           isStreaming={isStreaming && idx === messages.length - 1}
@@ -1161,7 +1313,7 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
 
                   {/* Message Timestamp */}
                   {msg.timestamp && (
-                    <span className={`text-[8.5px] font-mono text-text-subtle mt-0.5 px-1 select-none ${
+                    <span className={`text-[11px] font-mono text-text-subtle mt-0.5 px-1 select-none ${
                       msg.sender === 'user' ? 'self-end' : 'self-start'
                     }`}>
                       {msg.timestamp}
@@ -1170,33 +1322,33 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
 
                   {/* Toolbar & Cross-Surface Action Bar under assistant bubble */}
                   {msg.sender === 'assistant' && msg.text !== '' && (
-                    <div className="space-y-2 mt-1 pl-1">
-                      <div className="flex items-center gap-2 text-[10px] text-text-muted select-none flex-wrap">
-                        {/* Primary Cross-Surface Action Button */}
-                        {msg.actionTarget && (
+                    <div className="space-y-2.5 mt-1 pl-1">
+                      <div className="flex items-center gap-2 text-xs text-text-muted select-none flex-wrap">
+                        {/* Primary Cross-Surface Action Button (only for active tabs) */}
+                        {showActionBtn && (
                           <button
                             type="button"
                             onClick={() => handleCrossSurfaceAction(msg.actionTarget, msg.sources?.[0])}
-                            className="px-2.5 py-1 rounded-md text-[10.5px] font-sans font-semibold inline-flex items-center gap-1.5 text-white bg-primary hover:bg-primary-hover transition-colors shadow-sm focus-visible:outline-none"
+                            className="px-3 py-1.5 rounded-md text-xs font-sans font-semibold inline-flex items-center gap-1.5 text-white bg-primary hover:bg-primary-hover transition-colors shadow-sm focus-visible:outline-none cursor-pointer"
                           >
-                            <ArrowRight className="h-3 w-3" />
-                            <span>{msg.actionLabel || 'Inspect in Graph'}</span>
+                            <ArrowRight className="h-3.5 w-3.5" />
+                            <span>{msg.actionLabel || 'Open Tab'}</span>
                           </button>
                         )}
 
                         <button
                           type="button"
                           onClick={() => handleCopyAnswer(msg.text, msg.id)}
-                          className="px-2.5 py-1 rounded-md bg-surface-1/70 border border-white/[0.06] hover:bg-surface-2 text-text-muted hover:text-text transition-colors flex items-center gap-1 font-sans"
+                          className="px-3 py-1.5 rounded-md bg-surface-1/70 border border-white/[0.06] hover:bg-surface-2 text-text-muted hover:text-text transition-colors flex items-center gap-1.5 font-sans cursor-pointer"
                         >
                           {copiedAnswerId === msg.id ? (
                             <>
-                              <CheckCircle2 className="h-3 w-3 text-success" />
-                              <span className="text-success font-semibold">Copied answer</span>
+                              <CheckCircle2 className="h-3.5 w-3.5 text-success" />
+                              <span className="text-success font-semibold">Copied</span>
                             </>
                           ) : (
                             <>
-                              <Copy className="h-3 w-3" />
+                              <Copy className="h-3.5 w-3.5" />
                               <span>Copy answer</span>
                             </>
                           )}
@@ -1206,9 +1358,9 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
                           <button
                             type="button"
                             onClick={handleRegenerate}
-                            className="px-2.5 py-1 rounded-md bg-surface-1/70 border border-white/[0.06] hover:bg-surface-2 text-text-muted hover:text-text transition-colors flex items-center gap-1 font-sans font-medium"
+                            className="px-3 py-1.5 rounded-md bg-surface-1/70 border border-white/[0.06] hover:bg-surface-2 text-text-muted hover:text-text transition-colors flex items-center gap-1.5 font-sans font-medium cursor-pointer"
                           >
-                            <RefreshCw className="h-3 w-3" />
+                            <RefreshCw className="h-3.5 w-3.5" />
                             <span>Regenerate</span>
                           </button>
                         )}
@@ -1216,17 +1368,17 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
 
                       {/* Contextual Follow-up Suggestions */}
                       {msg.followUps && msg.followUps.length > 0 && !isStreaming && idx === messages.length - 1 && (
-                        <div className="pt-2 border-t border-white/[0.05] space-y-1.5">
-                          <span className="mono-detail text-[9.5px] text-text-subtle uppercase tracking-wider block">
-                            SUGGESTED FOLLOW-UP INQUIRIES
+                        <div className="pt-2.5 border-t border-white/[0.05] space-y-2">
+                          <span className="text-xs font-sans font-medium text-text-subtle block">
+                            Follow-up questions
                           </span>
-                          <div className="flex flex-wrap gap-1.5">
+                          <div className="flex flex-wrap gap-2">
                             {msg.followUps.map((prompt) => (
                               <button
                                 key={prompt}
                                 type="button"
                                 onClick={() => handleSend(prompt.replace(/^→\s*/, ''))}
-                                className="text-[11px] font-sans px-2.5 py-1 rounded-md bg-surface-1/60 border border-white/[0.06] text-text-muted hover:text-primary hover:border-primary/40 transition-colors text-left"
+                                className="text-xs sm:text-[13px] font-sans px-3 py-1.5 rounded-lg bg-surface-1/60 border border-white/[0.06] text-text-muted hover:text-primary hover:border-primary/40 transition-colors text-left cursor-pointer"
                               >
                                 {prompt}
                               </button>
@@ -1259,10 +1411,10 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
               <button
                 type="button"
                 onClick={handleStop}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-500/25 bg-red-500/5 text-red-500 hover:bg-red-500/10 text-[10px] font-mono uppercase tracking-wider font-bold transition-all focus-visible:outline-none"
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-red-500/25 bg-red-500/5 text-red-500 hover:bg-red-500/10 text-xs font-sans font-semibold transition-all focus-visible:outline-none cursor-pointer"
               >
-                <StopCircle className="h-3.5 w-3.5" />
-                Stop Generation
+                <StopCircle className="h-4 w-4" />
+                Stop generating
               </button>
             </div>
           )}
@@ -1273,13 +1425,13 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
 
       {/* Input bar */}
       {!noRepoError && (
-        <div className="p-3 sm:p-4 border-t border-white/[0.06] bg-surface-0/90 backdrop-blur-sm shrink-0">
+        <div className="p-3.5 sm:p-4 border-t border-white/[0.06] bg-surface-0/90 backdrop-blur-sm shrink-0">
           <form
             onSubmit={(e) => {
               e.preventDefault();
               handleSend(input);
             }}
-            className="flex gap-2 items-end"
+            className="flex gap-2.5 items-end"
           >
             <textarea
               value={input}
@@ -1302,8 +1454,8 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
                   : 'Waiting for repository...'
               }
               aria-label="Chat message"
-              className="flex-grow bg-canvas/80 border border-white/[0.08] rounded-lg px-3.5 py-2.5 text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary font-sans text-text placeholder:text-text-subtle resize-none overflow-hidden leading-relaxed transition-colors"
-              style={{ minHeight: '40px' }}
+              className="flex-grow bg-canvas/80 border border-white/[0.08] rounded-xl px-4 py-3 text-sm sm:text-[15px] focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary font-sans text-text placeholder:text-text-subtle resize-none overflow-hidden leading-relaxed transition-colors"
+              style={{ minHeight: '46px' }}
             />
             <button
               type="submit"

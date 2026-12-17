@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertCircle, ArrowRight, CheckCircle2, Loader2 } from 'lucide-react';
+import { AlertCircle, ArrowRight, CheckCircle2, Github, Loader2, Upload } from 'lucide-react';
 import { AnalysisProgress } from './AnalysisProgress';
 import { SampleCodebases } from './SampleCodebases';
 import { useRepoAnalysis } from '../../lib/useRepoAnalysis';
@@ -31,10 +31,14 @@ export const RepositoryAnalyzer: React.FC = () => {
     jobStartedAt,
     jobElapsedSeconds,
     analyze,
+    analyzeZip,
   } = useRepoAnalysis();
 
+  const [inputMode, setInputMode] = useState<'url' | 'zip'>('url');
+  const [zipFile, setZipFile] = useState<File | null>(null);
   const [focused, setFocused] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   // "/" focuses the field the way a command palette would, without hijacking typing.
   useEffect(() => {
@@ -88,110 +92,166 @@ export const RepositoryAnalyzer: React.FC = () => {
           name="repo_analyzer_form"
           onSubmit={(e) => {
             e.preventDefault();
-            if (canSubmit) analyze(url);
+            if (inputMode === 'url' && canSubmit) analyze(url);
+            else if (inputMode === 'zip' && zipFile && !isAnalyzing) analyzeZip(zipFile);
           }}
         >
-          <div className="flex items-baseline justify-between gap-4 mb-3">
-            <span className="mono-label mono-label-accent">SYSTEM COMMAND</span>
-            <span className="mono-label hidden sm:block">PUBLIC GITHUB REPOSITORY</span>
-          </div>
-
-          {/*
-            The same corner marks the topology figure carries, so the input reads
-            as part of the instrument rather than as a form at the end of a page.
-          */}
           <div
             data-pointer="command"
-            className={`command-surface data-brackets relative overflow-hidden ${
+            className={`luxury-glass relative overflow-hidden ${
               focused
-                ? 'is-focused ring-1 ring-[#818CF8]/60 border-[#818CF8]/70 shadow-[0_0_35px_rgba(129,140,248,0.25)]'
+                ? 'ring-1 ring-white/35 border-white/40'
                 : validation === 'valid'
-                ? 'ring-1 ring-[#34D399]/40 border-[#34D399]/50 shadow-[0_0_30px_rgba(52,211,153,0.15)]'
-                : 'border-white/[0.09] hover:border-white/[0.20]'
-            } flex items-center gap-4 sm:gap-5 border bg-gradient-to-r from-[#0D1220]/95 to-[#070A12]/98 backdrop-blur-2xl rounded-xl
-            px-4 sm:px-7 py-5 sm:py-6 shadow-2xl transition-all duration-300`}
+                ? 'ring-1 ring-white/30 border-white/35'
+                : 'hover:border-white/25'
+            } flex flex-wrap sm:flex-nowrap items-center gap-3 sm:gap-4 rounded-2xl px-4 sm:px-5 py-3 sm:py-3.5 transition-all duration-300`}
           >
             {isAnalyzing && <div className="laser-scanner-beam z-10" />}
 
             <span
-              className="shrink-0 font-mono text-base sm:text-xl text-[#818CF8] font-bold select-none leading-none flex items-center gap-2"
+              className="shrink-0 font-mono text-base sm:text-lg text-[#A1A1AA] font-medium select-none leading-none"
               aria-hidden="true"
             >
-              <span className="w-1.5 h-1.5 rounded-full bg-[#818CF8] shadow-[0_0_8px_rgba(129,140,248,0.8)] animate-pulse" />
               $
             </span>
 
-            <label htmlFor="repo-url" className="sr-only">
-              GitHub repository URL
-            </label>
-            <input
-              id="repo-url"
-              name="repo_url"
-              ref={inputRef}
-              type="text"
-              inputMode="url"
-              autoComplete="off"
-              spellCheck={false}
-              disabled={isAnalyzing}
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              onFocus={() => setFocused(true)}
-              onBlur={() => setFocused(false)}
-              placeholder="github.com/owner/repository"
-              aria-invalid={validation === 'invalid'}
-              aria-describedby="repo-url-status"
-              style={{ caretColor: '#818CF8' }}
-              className="flex-1 min-w-0 bg-transparent border-0 outline-none font-mono
-                         text-[15px] sm:text-xl text-[#F8FAFC] placeholder:text-[#64748B]
-                         disabled:opacity-60"
-            />
+            {inputMode === 'url' && (
+              <>
+                <label htmlFor="repo-url" className="sr-only">
+                  GitHub repository URL
+                </label>
+                <input
+                  id="repo-url"
+                  name="repo_url"
+                  ref={inputRef}
+                  type="text"
+                  inputMode="url"
+                  autoComplete="off"
+                  spellCheck={false}
+                  disabled={isAnalyzing}
+                  value={url}
+                  onChange={(e) => setUrl(e.target.value)}
+                  onFocus={() => setFocused(true)}
+                  onBlur={() => setFocused(false)}
+                  placeholder="github.com/owner/repository"
+                  aria-invalid={validation === 'invalid'}
+                  aria-describedby="repo-url-status"
+                  style={{ caretColor: '#818CF8' }}
+                  className="flex-1 min-w-0 bg-transparent border-0 outline-none font-mono
+                             text-[15px] sm:text-xl text-[#F8FAFC] placeholder:text-[#64748B]
+                             disabled:opacity-60"
+                />
 
-            {/* Live validation glyph */}
-            <span className="shrink-0 flex items-center" aria-hidden="true">
-              {validation === 'checking' && (
-                <Loader2 className="h-4 w-4 text-[#94A3B8] animate-spin" />
-              )}
-              {validation === 'valid' && (
-                <CheckCircle2 className="h-4 w-4 text-[#34D399] animate-pop-in" />
-              )}
-              {validation === 'invalid' && (
-                <AlertCircle className="h-4 w-4 text-[#FF4D6D] animate-pop-in" />
-              )}
-            </span>
+                {/* Live validation glyph */}
+                <span className="shrink-0 flex items-center" aria-hidden="true">
+                  {validation === 'checking' && (
+                    <Loader2 className="h-4 w-4 text-[#94A3B8] animate-spin" />
+                  )}
+                  {validation === 'valid' && (
+                    <CheckCircle2 className="h-4 w-4 text-[#34D399] animate-pop-in" />
+                  )}
+                  {validation === 'invalid' && (
+                    <AlertCircle className="h-4 w-4 text-[#FF4D6D] animate-pop-in" />
+                  )}
+                </span>
 
-            {/* Keyboard affordance, retired once the field is in use */}
-            {!url && !focused && !isAnalyzing && (
-              <kbd
-                className="hidden sm:inline-flex shrink-0 items-center justify-center h-6 px-2 rounded
-                           border border-white/[0.09] bg-[#0A0D14] font-mono text-[11px] text-[#94A3B8] select-none"
-              >
-                /
-              </kbd>
+                {/* Keyboard affordance, retired once the field is in use */}
+                {!url && !focused && !isAnalyzing && (
+                  <kbd
+                    className="hidden sm:inline-flex shrink-0 items-center justify-center h-6 px-2 rounded
+                               border border-white/[0.09] bg-[#0A0D14] font-mono text-[11px] text-[#94A3B8] select-none"
+                  >
+                    /
+                  </kbd>
+                )}
+              </>
             )}
+
+            {inputMode === 'zip' && (
+              <div className="flex-1 min-w-0 flex items-center gap-3">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".zip"
+                  disabled={isAnalyzing}
+                  onChange={(e) => setZipFile(e.target.files?.[0] ?? null)}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={isAnalyzing}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="px-3.5 py-2 rounded-lg border border-white/[0.12] bg-[#0A0D14] hover:border-[#818CF8]/60 text-xs font-mono text-[#F8FAFC] flex items-center gap-2 transition-colors shrink-0"
+                >
+                  <Upload className="h-3.5 w-3.5 text-[#818CF8]" />
+                  <span>{zipFile ? 'CHANGE ZIP' : 'CHOOSE .ZIP FILE'}</span>
+                </button>
+                <span className="font-mono text-xs sm:text-sm text-[#CBD5E1] truncate">
+                  {zipFile
+                    ? `${zipFile.name} (${(zipFile.size / (1024 * 1024)).toFixed(2)} MB)`
+                    : 'Select a .zip archive of any codebase'}
+                </span>
+              </div>
+            )}
+
+            {/* Inline URL | ZIP Segmented Glass Toggle */}
+            <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-white/[0.04] border border-white/[0.12] shrink-0" role="tablist" aria-label="Input source">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={inputMode === 'url'}
+                disabled={isAnalyzing}
+                onClick={() => setInputMode('url')}
+                className={`px-2.5 py-1 rounded-md font-mono text-[10.5px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+                  inputMode === 'url'
+                    ? 'bg-white/[0.16] text-white'
+                    : 'text-[#A1A1AA] hover:text-white'
+                }`}
+              >
+                URL
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={inputMode === 'zip'}
+                disabled={isAnalyzing}
+                onClick={() => setInputMode('zip')}
+                className={`px-2.5 py-1 rounded-md font-mono text-[10.5px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+                  inputMode === 'zip'
+                    ? 'bg-white/[0.16] text-white'
+                    : 'text-[#A1A1AA] hover:text-white'
+                }`}
+              >
+                ZIP
+              </button>
+            </div>
 
             <button
               id="analyze-submit-btn"
               type="submit"
-              disabled={!canSubmit}
-              className="cta-light-sweep relative group shrink-0 inline-flex items-center gap-2 sm:gap-2.5 px-5 sm:px-7 py-3 sm:py-3.5 rounded-lg
-                         border border-[#818CF8]/50 bg-gradient-to-r from-[#131A2E] to-[#0A0D14] hover:border-[#A5B4FC] text-white
-                         font-mono text-xs font-bold tracking-wider transition-all duration-300
-                         shadow-[0_0_24px_rgba(129,140,248,0.25)] hover:shadow-[0_0_36px_rgba(129,140,248,0.45)] hover:-translate-y-0.5
-                         focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#818CF8]
-                         disabled:opacity-40 disabled:hover:translate-y-0 disabled:cursor-not-allowed"
+              disabled={
+                isAnalyzing ||
+                (inputMode === 'url' && !canSubmit) ||
+                (inputMode === 'zip' && !zipFile)
+              }
+              className="relative group shrink-0 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl
+                         bg-[#F5F6F8] hover:bg-white text-black
+                         font-sans text-xs sm:text-sm font-semibold transition-all duration-200
+                         hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60
+                         disabled:opacity-40 disabled:hover:translate-y-0 disabled:cursor-not-allowed cursor-pointer"
             >
-              <span className="relative z-10 tracking-widest font-mono">
+              <span className="relative z-10">
                 {isAnalyzing ? (
                   <span className="flex items-center gap-2">
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    <span>ANALYZING…</span>
+                    <span>Analyzing…</span>
                   </span>
                 ) : (
-                  'ANALYZE'
+                  'Analyze'
                 )}
               </span>
               {!isAnalyzing && (
-                <span className="relative z-10 text-[#818CF8] group-hover:text-white group-hover:translate-x-1 transition-all duration-300 font-bold">
+                <span className="relative z-10 group-hover:translate-x-0.5 transition-transform duration-200">
                   →
                 </span>
               )}

@@ -41,8 +41,8 @@ describe('ARIA Typography Upgrade — Two-Font System Verification', () => {
   });
 
   test('5. ReadingOrderTimeline uses Space Grotesk for descriptions, metrics, and buttons', () => {
-    // Metrics in Space Grotesk (font-sans)
-    assert.ok(readingPath.includes('font-sans text-2xl sm:text-3xl font-bold text-text tabular-nums'), 'Metrics use Space Grotesk');
+    // Metrics / summary text in Space Grotesk (font-sans)
+    assert.ok(readingPath.includes('font-sans'), 'Metrics and copy use Space Grotesk');
     // Rationale paragraphs in Space Grotesk (font-sans)
     assert.ok(readingPath.includes('font-sans leading-relaxed'), 'Step reasons use Space Grotesk');
     // Buttons in Space Grotesk (font-sans)

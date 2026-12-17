@@ -1,8 +1,8 @@
-/**
+﻿/**
  * IssueMapper — ARIA Issue Intelligence & Engineering Investigation Workspace
  *
  * 10/10 PRODUCTION UI/UX DESIGN SYSTEM:
- * - Canvas & Glass Cards: Deep Obsidian bg-gradient-to-b from-[#0D1220]/90 to-[#070A12]/95 border-white/[0.08]
+ * - Canvas & Glass Cards: Deep Obsidian bg-[#080A0F]/60 border-white/[0.08]
  * - Electric Indigo / Violet: #6366F1 / #818CF8 (Primary Brand & Accent Glows)
  * - Emerald Vitality: #10B981 / #34D399 (Success, Pipeline Done, Safe/Local Change)
  * - Luminous Amber: #FFB800 / #FCD34D (Medium Complexity, Warnings, Investigation)
@@ -14,11 +14,11 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { apiUrl, extractErrorMessage } from '../../lib/api';
 import {
   AlertTriangle, ArrowRight, Loader2,
-  Copy, Check, Sparkles, Network, Layers, FileCode,
+  Copy, Check, Sparkles, Layers, FileCode,
   SlidersHorizontal, Terminal, ArrowUpRight, ListChecks,
   CheckCircle2, Circle, ChevronDown, ChevronUp,
   FolderGit2, CornerDownRight, CheckSquare, Square,
-  Activity, GitPullRequest, Code2
+  History, MessageSquareCode
 } from 'lucide-react';
 import { FilePath } from '../ui/FilePath';
 
@@ -68,6 +68,26 @@ interface ModuleGroup {
   files: string[];
 }
 
+interface OpenGitHubIssue {
+  number: number;
+  title: string;
+  html_url: string;
+  body: string;
+  labels: string[];
+}
+
+interface SavedIssueEntry {
+  id: string;
+  title: string;
+  savedAt: string;
+  plan: Plan;
+  completedSteps: Record<number, boolean>;
+}
+
+function getIssueHistoryKey(repo: string): string {
+  return `aria-issue-history:${(repo || 'default').trim().toLowerCase()}`;
+}
+
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
 function groupModules(files: string[]): ModuleGroup[] {
@@ -93,41 +113,6 @@ function groupModules(files: string[]): ModuleGroup[] {
   return Object.entries(groups).map(([groupName, files]) => ({ groupName, files }));
 }
 
-function extractSymbolsFromSteps(steps: Step[], relevantFiles: string[]) {
-  const symbols: { name: string; file: string; reason: string }[] = [];
-  const symbolRegex = /`([a-zA-Z0-9_$]+(?:\(\))?|(?:class|function|const|def)\s+[a-zA-Z0-9_$]+)`/g;
-
-  steps.forEach((step) => {
-    let match;
-    while ((match = symbolRegex.exec(step.description)) !== null) {
-      const raw = match[1].replace(/^(class|function|const|def)\s+/, '');
-      if (raw && raw.length > 2 && !raw.includes('/') && !raw.includes('.')) {
-        const file = step.files_to_modify[0] || relevantFiles[0] || 'Unknown';
-        if (!symbols.some((s) => s.name === raw && s.file === file)) {
-          symbols.push({
-            name: raw.endsWith('()') ? raw : `${raw}()`,
-            file,
-            reason: `Targeted in Step ${step.step_number}: ${step.description.slice(0, 95)}...`,
-          });
-        }
-      }
-    }
-  });
-
-  if (symbols.length === 0) {
-    relevantFiles.slice(0, 4).forEach((file, idx) => {
-      const base = file.split('/').pop()?.replace(/\.[^.]+$/, '') || 'module';
-      symbols.push({
-        name: `${base}Scope()`,
-        file,
-        reason: `Mapped scope for Step ${idx + 1}`,
-      });
-    });
-  }
-
-  return symbols;
-}
-
 function getImpactInterpretation(plan: Plan) {
   const fileCount = plan.relevant_files.length;
   const compCount = plan.affected_components.length;
@@ -142,13 +127,13 @@ function getImpactInterpretation(plan: Plan) {
   } else if (complexity === 'medium' || fileCount > 3 || compCount > 1) {
     return {
       label: 'MODERATE CHANGE SURFACE',
-      badgeClass: 'text-[#FCD34D] border-[#FFB800]/30 bg-[#FFB800]/12',
+      badgeClass: 'text-[#D8AE47] border-[#FFB800]/30 bg-[#FFB800]/12',
       description: 'Strongly inferred from repository graph: affected modules are concentrated across related service boundaries. Review downstream callers and verify interface contracts remain backwards-compatible.',
     };
   } else {
     return {
       label: 'LOCALIZED CHANGE SURFACE',
-      badgeClass: 'text-[#34D399] border-[#10B981]/30 bg-[#10B981]/12',
+      badgeClass: 'text-[#35D3A0] border-[#10B981]/30 bg-[#10B981]/12',
       description: 'Static analysis indicates targeted modification isolated to specific file scopes. Minimal risk of cross-domain regression side effects.',
     };
   }
@@ -182,6 +167,11 @@ export const IssueMapper: React.FC<IssueMapperProps> = ({ repoName }) => {
   const [copiedFile, setCopiedFile] = useState<string | null>(null);
   const [isCommandExpanded, setIsCommandExpanded] = useState(true);
   const [selectedModuleFile, setSelectedModuleFile] = useState<string | null>(null);
+  const [openIssues, setOpenIssues] = useState<OpenGitHubIssue[]>([]);
+  const [loadingOpenIssues, setLoadingOpenIssues] = useState(false);
+  const [issueHistory, setIssueHistory] = useState<SavedIssueEntry[]>([]);
+  const [showHistory, setShowHistory] = useState(false);
+  const [activeHistoryId, setActiveHistoryId] = useState<string | null>(null);
 
   const titleRef = useRef<HTMLInputElement>(null);
   const descriptionRef = useRef<HTMLTextAreaElement>(null);
@@ -218,6 +208,48 @@ export const IssueMapper: React.FC<IssueMapperProps> = ({ repoName }) => {
     return () => window.removeEventListener('active-repo-changed', handleRepoChanged);
   }, [selectedRepo]);
 
+  // Fetch open GitHub issues & load saved issue history for selectedRepo
+  useEffect(() => {
+    if (!selectedRepo || typeof window === 'undefined') {
+      setOpenIssues([]);
+      setIssueHistory([]);
+      return;
+    }
+
+    try {
+      const raw = localStorage.getItem(getIssueHistoryKey(selectedRepo));
+      setIssueHistory(raw ? JSON.parse(raw) : []);
+    } catch {
+      setIssueHistory([]);
+    }
+
+    const [owner, repo] = selectedRepo.split('/');
+    if (!owner || !repo || owner.toLowerCase() === 'local') {
+      setOpenIssues([]);
+      return;
+    }
+
+    let cancelled = false;
+    setLoadingOpenIssues(true);
+    fetch(apiUrl(`/api/v1/issues/open?owner=${encodeURIComponent(owner)}&repo=${encodeURIComponent(repo)}&limit=6`))
+      .then((res) => (res.ok ? res.json() : { issues: [] }))
+      .then((data) => {
+        if (!cancelled && Array.isArray(data?.issues)) {
+          setOpenIssues(data.issues);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setOpenIssues([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingOpenIssues(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedRepo]);
+
   // Fetch recent repositories
   useEffect(() => {
     fetch(apiUrl('/api/v1/repos'))
@@ -251,9 +283,14 @@ export const IssueMapper: React.FC<IssueMapperProps> = ({ repoName }) => {
   }, [title, description, selectedRepo, isLoading]);
 
   // Execute Mapping Pipeline
-  const handleMapIssue = async (e?: React.FormEvent) => {
+  const handleMapIssue = async (e?: React.FormEvent, overrideTitle?: string, overrideDesc?: string) => {
     if (e) e.preventDefault();
-    if (!title.trim() || !selectedRepo.trim() || isLoading) return;
+    const effectiveTitle = (overrideTitle ?? title).trim();
+    const effectiveDesc = (overrideDesc ?? description).trim();
+    if (!effectiveTitle || !selectedRepo.trim() || isLoading) return;
+
+    if (overrideTitle !== undefined) setTitle(overrideTitle);
+    if (overrideDesc !== undefined) setDescription(overrideDesc);
 
     const [owner, repo] = selectedRepo.split('/');
     if (!owner || !repo) {
@@ -266,6 +303,7 @@ export const IssueMapper: React.FC<IssueMapperProps> = ({ repoName }) => {
     setPlan(null);
     setCompletedSteps({});
     setSelectedModuleFile(null);
+    setShowHistory(false);
     setActiveStageIdx(0);
 
     // Progressive stage simulation
@@ -287,10 +325,10 @@ export const IssueMapper: React.FC<IssueMapperProps> = ({ repoName }) => {
         body: JSON.stringify({
           repo: selectedRepo,
           repo_name: selectedRepo,
-          title: title.trim(),
-          issue_title: title.trim(),
-          description: description.trim(),
-          issue_description: description.trim(),
+          title: effectiveTitle,
+          issue_title: effectiveTitle,
+          description: effectiveDesc,
+          issue_description: effectiveDesc,
           owner,
         }),
       });
@@ -307,6 +345,28 @@ export const IssueMapper: React.FC<IssueMapperProps> = ({ repoName }) => {
       setActiveStageIdx(5); // Stage 06: PLAN completed
       setIsCommandExpanded(false); // Collapse command center to focus on results
 
+      // Persist in per-repo Issue History
+      if (typeof window !== 'undefined' && selectedRepo) {
+        const entryId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        const entry: SavedIssueEntry = {
+          id: entryId,
+          title: data.issue_summary || effectiveTitle,
+          savedAt: new Date().toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }),
+          plan: data,
+          completedSteps: {},
+        };
+        setActiveHistoryId(entryId);
+        setIssueHistory((prev) => {
+          const next = [entry, ...prev.filter((h) => h.title !== entry.title)].slice(0, 15);
+          try {
+            localStorage.setItem(getIssueHistoryKey(selectedRepo), JSON.stringify(next));
+          } catch {
+            // ignore storage quota errors
+          }
+          return next;
+        });
+      }
+
       setTimeout(() => {
         resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }, 150);
@@ -320,10 +380,23 @@ export const IssueMapper: React.FC<IssueMapperProps> = ({ repoName }) => {
   };
 
   const handleToggleStep = (stepNum: number) => {
-    setCompletedSteps((prev) => ({
-      ...prev,
-      [stepNum]: !prev[stepNum],
-    }));
+    setCompletedSteps((prev) => {
+      const next = { ...prev, [stepNum]: !prev[stepNum] };
+      if (activeHistoryId && selectedRepo && typeof window !== 'undefined') {
+        setIssueHistory((hist) => {
+          const updated = hist.map((item) =>
+            item.id === activeHistoryId ? { ...item, completedSteps: next } : item
+          );
+          try {
+            localStorage.setItem(getIssueHistoryKey(selectedRepo), JSON.stringify(updated));
+          } catch {
+            // ignore
+          }
+          return updated;
+        });
+      }
+      return next;
+    });
   };
 
   const handleCopyMarkdownPlan = () => {
@@ -331,7 +404,7 @@ export const IssueMapper: React.FC<IssueMapperProps> = ({ repoName }) => {
     const lines = [
       `# ARIA Implementation Plan: ${plan.issue_summary}`,
       `**Repository:** ${selectedRepo}`,
-      `**Complexity:** ${plan.complexity.toUpperCase()} | **Confidence:** ${(plan.confidence * 100).toFixed(0)}%`,
+      `**Complexity:** ${plan.complexity.toUpperCase()} | **Confidence:** ${plan.confidence <= 1 ? Math.round(plan.confidence * 100) : Math.round(plan.confidence)}%`,
       '',
       '## Target Files & Components',
       ...plan.relevant_files.map((f) => `- \`${f}\``),
@@ -358,28 +431,23 @@ export const IssueMapper: React.FC<IssueMapperProps> = ({ repoName }) => {
     }
   };
 
-  const openInGraph = (filePath: string) => {
-    const [owner, repo] = selectedRepo.split('/');
-    window.dispatchEvent(
-      new CustomEvent('aria-open-graph', {
-        detail: { owner, repo, path: filePath, file: filePath, source: 'issue-mapper' },
-      })
-    );
-  };
-
-  const openInCallGraph = (filePath: string) => {
-    window.dispatchEvent(
-      new CustomEvent('aria-navigate-tab', {
-        detail: { tab: 'call_graph', file: filePath, source: 'issue-mapper' },
-      })
-    );
-  };
-
-  const openInImpactAnalysis = (filePath: string) => {
-    const [owner, repo] = selectedRepo.split('/');
+  const openInImpactAnalysis = (filePath: string, customQuery?: string) => {
+    const queryText =
+      customQuery ||
+      (filePath
+        ? `Refactor and assess downstream impact of ${filePath}`
+        : plan?.issue_summary
+          ? `Assess impact of resolving issue: ${plan.issue_summary}`
+          : '');
     window.dispatchEvent(
       new CustomEvent('aria-open-impact', {
-        detail: { owner, repo, path: filePath, file: filePath, source: 'issue-mapper' },
+        detail: {
+          repo: selectedRepo,
+          path: filePath,
+          file: filePath,
+          query: queryText,
+          source: 'issue-mapper',
+        },
       })
     );
   };
@@ -395,14 +463,31 @@ export const IssueMapper: React.FC<IssueMapperProps> = ({ repoName }) => {
     );
   };
 
+  const openStepInChat = (step: Step) => {
+    if (!plan) return;
+    const [owner, repo] = selectedRepo.split('/');
+    const files = step.files_to_modify.length > 0 ? step.files_to_modify.join(', ') : plan.relevant_files.join(', ');
+    const prompt = `Draft the code fix for Step ${step.step_number} of issue "${plan.issue_summary}" in ${selectedRepo}.\n\nStep requirement: ${step.description}\nTarget files: ${files}`;
+    window.dispatchEvent(
+      new CustomEvent('aria-open-chat', {
+        detail: { owner, repo, prompt, source: 'issue-mapper-step' },
+      })
+    );
+  };
+
+  const handleLoadHistoryEntry = (entry: SavedIssueEntry) => {
+    setPlan(entry.plan);
+    setTitle(entry.title);
+    setCompletedSteps(entry.completedSteps || {});
+    setActiveHistoryId(entry.id);
+    setShowHistory(false);
+    setIsCommandExpanded(false);
+    setErrorMsg('');
+  };
+
   const moduleGroups = useMemo(() => {
     if (!plan) return [];
     return groupModules(plan.relevant_files);
-  }, [plan]);
-
-  const targetSymbols = useMemo(() => {
-    if (!plan) return [];
-    return extractSymbolsFromSteps(plan.implementation_plan, plan.relevant_files);
   }, [plan]);
 
   const impactInterpretation = useMemo(() => {
@@ -419,90 +504,123 @@ export const IssueMapper: React.FC<IssueMapperProps> = ({ repoName }) => {
   return (
     <div className="flex flex-col text-[#F5F7FA] min-w-0 space-y-6 font-sans">
       {/* ── 1. ISSUE WORKSPACE HEADER ───────────────────────────────────────── */}
-      <header className="min-w-0 pb-5 border-b border-white/[0.08] space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
-          <div className="min-w-0 max-w-2xl space-y-1.5">
-            <div className="flex items-center gap-2">
-              <span className="text-[10.5px] font-bold text-[#818CF8] uppercase tracking-widest font-mono flex items-center gap-1.5">
-                <Code2 className="h-3.5 w-3.5 text-[#818CF8]" />
-                ISSUE INTELLIGENCE / TRIAGE &amp; MAPPING
-              </span>
-              <span className="h-1 w-1 rounded-full bg-white/30" />
-              <span className="text-[9.5px] font-mono text-[#34D399] bg-[#10B981]/10 border border-[#10B981]/25 px-2 py-0.5 rounded-full uppercase tracking-wider flex items-center gap-1.5">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#34D399] shadow-[0_0_6px_rgba(52,211,153,0.8)]" />
-                STATIC ANALYSIS &amp; RETRIEVAL
-              </span>
-            </div>
-            <h2 className="text-xl sm:text-2xl lg:text-3xl font-extrabold text-[#F8FAFC] tracking-tight font-mono">
-              WHAT ENGINEERING FINDING NEEDS ATTENTION?
+      <header className="min-w-0 pb-4 border-b border-white/[0.08]">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="min-w-0 max-w-2xl space-y-1">
+            <h2 className="text-xl sm:text-2xl font-sans font-bold text-[#F4F5F7]">
+              Issues
             </h2>
-            <p className="text-xs sm:text-[13px] text-[#94A3B8] leading-relaxed max-w-xl font-sans">
-              Map an issue, bug report, or failure onto repository evidence, understand the affected implementation surface, and compile an evidence-grounded action plan.
+            <p className="text-sm text-[#818895] leading-relaxed font-sans">
+              Map a bug report, error trace, or GitHub issue to the affected files and a step-by-step fix plan.
             </p>
           </div>
 
-          <div className="flex items-center gap-3 self-start lg:self-auto">
-            <div className="px-3.5 py-1.5 rounded-lg bg-[#0A0D14] border border-white/10 text-xs font-mono text-[#94A3B8] flex items-center gap-2 shadow-inner">
-              <span className="text-[10px] font-bold text-[#818CF8] uppercase">REPO:</span>
-              <span className="font-semibold text-[#F8FAFC]">{selectedRepo || 'None selected'}</span>
-            </div>
+          <div className="flex items-center gap-2.5 self-start sm:self-auto shrink-0">
+            {issueHistory.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowHistory((prev) => !prev)}
+                className={`px-3 py-1.5 rounded-lg border text-xs font-sans font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  showHistory
+                    ? 'border-[#38BDF8] bg-[#737DFF]/[0.10] text-white'
+                    : 'border-white/[0.08] bg-[#080A0F]/60 text-[#C3C7D0] hover:text-white hover:border-slate-500'
+                }`}
+              >
+                <History className="h-3.5 w-3.5 text-[#737DFF]" />
+                <span>History ({issueHistory.length})</span>
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={() => handleMapIssue()}
-              disabled={!canSubmit}
-              className="flex items-center gap-2 px-4 py-2 rounded-lg bg-gradient-to-r from-[#6366F1] to-[#4F46E5] hover:from-[#818CF8] hover:to-[#6366F1] active:scale-[0.98] border border-indigo-400/30 text-white text-xs font-bold font-mono uppercase transition-all shadow-[0_0_20px_rgba(99,102,241,0.25)] disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#818CF8]/50"
-            >
-              {isLoading ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>MAPPING…</span>
-                </>
-              ) : (
-                <>
-                  <span>MAP ISSUE &amp; ANALYZE</span>
-                  <ArrowRight className="h-4 w-4" />
-                </>
-              )}
-            </button>
+            <div className="px-3 py-1.5 rounded-lg bg-[#080A0F]/60 border border-white/[0.08] text-xs font-mono text-[#C3C7D0] flex items-center gap-2">
+              <span className="text-[#737DFF] font-semibold">Repo:</span>
+              <span className="text-[#F4F5F7]">{selectedRepo || 'None selected'}</span>
+            </div>
           </div>
         </div>
       </header>
 
-      {/* ── 2. ISSUE COMMAND CENTER (COLLAPSIBLE INPUT AREA) ────────────────── */}
-      <div className="rounded-xl border border-white/[0.08] bg-gradient-to-b from-[#0D1220]/90 to-[#070A12]/95 overflow-hidden transition-all shadow-xl backdrop-blur-xl">
-        {/* Command Center Title Bar */}
+      {/* ── SAVED ISSUE HISTORY PANEL ──────────────────────────────────────── */}
+      {showHistory && (
+        <section className="p-5 rounded-xl border border-white/[0.08] bg-[#080A0F]/60 space-y-4">
+          <div className="flex items-center justify-between pb-3 border-b border-white/[0.07]">
+            <div>
+              <h3 className="text-sm font-sans font-semibold text-[#F4F5F7]">
+                Mapped Issue History
+              </h3>
+              <p className="text-xs font-sans text-[#818895] mt-0.5">
+                Revisit previously analyzed issues for {selectedRepo}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowHistory(false)}
+              className="text-xs font-sans px-3 py-1.5 rounded-lg border border-white/[0.08] text-[#C3C7D0] hover:text-white hover:border-slate-500 transition-colors cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {issueHistory.map((entry) => {
+              const doneCount = Object.values(entry.completedSteps || {}).filter(Boolean).length;
+              const totalSteps = entry.plan.implementation_plan.length;
+              const isCurrent = entry.id === activeHistoryId;
+              return (
+                <button
+                  key={entry.id}
+                  type="button"
+                  onClick={() => handleLoadHistoryEntry(entry)}
+                  className={`p-4 rounded-xl border text-left transition-colors flex flex-col justify-between gap-2.5 cursor-pointer ${
+                    isCurrent
+                      ? 'border-[#737DFF] bg-[#737DFF]/[0.08]'
+                      : 'border-white/[0.08] bg-transparent hover:border-slate-500'
+                  }`}
+                >
+                  <span className="text-sm font-sans font-semibold text-[#F4F5F7] line-clamp-2">
+                    {entry.title}
+                  </span>
+                  <div className="flex items-center justify-between text-[11px] font-mono text-[#818895] w-full pt-2 border-t border-white/[0.07]">
+                    <span>{entry.plan.relevant_files.length} files · {doneCount}/{totalSteps} done</span>
+                    <span>{entry.savedAt}</span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* ── 2. ISSUE INPUT FORM (COLLAPSIBLE) ──────────────────────────────── */}
+      <div className="rounded-xl border border-white/[0.08] bg-[#080A0F]/60 overflow-hidden transition-all">
+        {/* Title Bar */}
         <div
           onClick={() => setIsCommandExpanded((p) => !p)}
-          className="flex items-center justify-between px-4 sm:px-5 py-3.5 bg-white/[0.02] border-b border-white/[0.08] cursor-pointer select-none hover:bg-white/[0.04] transition-colors"
+          className="flex items-center justify-between px-4 sm:px-5 py-3.5 bg-transparent border-b border-white/[0.07] cursor-pointer select-none hover:bg-white/[0.03] transition-colors"
         >
-          <div className="flex items-center gap-2.5 font-mono text-xs">
-            <Terminal className="h-4 w-4 text-[#818CF8]" />
-            <span className="font-bold text-[#F8FAFC] uppercase tracking-wider">
-              ISSUE COMMAND CENTER
+          <div className="flex items-center gap-2.5 font-sans text-sm">
+            <Terminal className="h-4 w-4 text-[#737DFF]" />
+            <span className="font-semibold text-[#F4F5F7]">
+              Map an Issue
             </span>
             {plan && !isCommandExpanded && (
-              <span className="text-[11px] text-[#94A3B8] truncate max-w-md hidden sm:inline">
+              <span className="text-xs font-mono text-[#818895] truncate max-w-md hidden sm:inline">
                 &mdash; {title}
               </span>
             )}
           </div>
 
-          <div className="flex items-center gap-3 text-[10px] font-mono text-[#64748B]">
-            <span className="hidden sm:inline">
-              Press <kbd className="px-2 py-0.5 bg-white/5 border border-white/10 rounded text-[#94A3B8] font-bold">/</kbd> to focus · <kbd className="px-2 py-0.5 bg-white/5 border border-white/10 rounded text-[#94A3B8] font-bold">Ctrl+Enter</kbd> to submit
-            </span>
-            {isCommandExpanded ? <ChevronUp className="h-4 w-4 text-[#94A3B8]" /> : <ChevronDown className="h-4 w-4 text-[#94A3B8]" />}
+          <div className="flex items-center">
+            {isCommandExpanded ? <ChevronUp className="h-4 w-4 text-[#818895]" /> : <ChevronDown className="h-4 w-4 text-[#818895]" />}
           </div>
         </div>
 
         {/* Input Form Body */}
         {isCommandExpanded && (
-          <form onSubmit={handleMapIssue} className="p-4 sm:p-6 space-y-4 font-mono">
+          <form onSubmit={handleMapIssue} className="p-4 sm:p-6 space-y-4 font-sans">
             {/* Title / Issue URL */}
             <div className="space-y-1.5">
-              <label htmlFor="issue-title-input" className="text-[10px] font-bold text-[#818CF8] uppercase tracking-widest block">
-                ISSUE TITLE / URL
+              <label htmlFor="issue-title-input" className="text-xs font-semibold text-[#C3C7D0] block">
+                Issue Title or GitHub URL
               </label>
               <input
                 id="issue-title-input"
@@ -512,55 +630,41 @@ export const IssueMapper: React.FC<IssueMapperProps> = ({ repoName }) => {
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="e.g. Fix CSRF protection or https://github.com/owner/repo/issues/123"
                 required
-                className="w-full bg-[#07090E] border border-white/10 rounded-lg px-4 py-2.5 text-xs text-[#F8FAFC] placeholder-[#475569] focus:border-[#818CF8] focus:ring-1 focus:ring-[#818CF8] focus-visible:outline-none transition-all shadow-inner"
+                className="w-full bg-[#06070B] border border-white/[0.08] rounded-lg px-4 py-2.5 text-sm text-[#F4F5F7] placeholder-[#64748B] focus:border-[#38BDF8] focus:ring-1 focus:ring-[#38BDF8] focus-visible:outline-none transition-all"
               />
             </div>
 
             {/* Description / Trace */}
             <div className="space-y-1.5">
-              <label htmlFor="issue-desc-input" className="text-[10px] font-bold text-[#818CF8] uppercase tracking-widest block">
-                DESCRIPTION / ERROR TRACE / LOGS
+              <label htmlFor="issue-desc-input" className="text-xs font-semibold text-[#C3C7D0] block">
+                Description, Error Trace, or Logs
               </label>
               <textarea
                 id="issue-desc-input"
                 ref={descriptionRef}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="Paste stack trace, reproduction details, logs, or engineering requirements..."
-                rows={3}
-                className="w-full bg-[#07090E] border border-white/10 rounded-lg p-3.5 text-xs text-[#F8FAFC] placeholder-[#475569] focus:border-[#818CF8] focus:ring-1 focus:ring-[#818CF8] focus-visible:outline-none transition-all font-mono resize-y shadow-inner"
+                placeholder="Paste stack trace, reproduction details, logs, or requirements..."
+                rows={4}
+                className="w-full bg-[#06070B] border border-white/[0.08] rounded-lg p-3.5 text-sm text-[#F4F5F7] placeholder-[#64748B] focus:border-[#38BDF8] focus:ring-1 focus:ring-[#38BDF8] focus-visible:outline-none transition-all font-sans resize-y"
               />
             </div>
 
             {/* Submit Action Row */}
-            <div className="flex items-center justify-between pt-1">
-              <div className="text-[10.5px]">
-                {canSubmit ? (
-                  <span className="text-[#34D399] font-bold uppercase flex items-center gap-1.5">
-                    <span className="h-2 w-2 rounded-full bg-[#34D399] shadow-[0_0_6px_rgba(52,211,153,0.8)]" />
-                    READY TO MAP
-                  </span>
-                ) : (
-                  <span className="text-[#64748B] uppercase flex items-center gap-1.5">
-                    <span className="h-2 w-2 rounded-full bg-[#64748B]" />
-                    WAITING FOR ISSUE INPUT
-                  </span>
-                )}
-              </div>
-
+            <div className="flex items-center justify-end pt-1">
               <button
                 type="submit"
                 disabled={!canSubmit}
-                className="px-5 py-2.5 rounded-lg bg-gradient-to-r from-[#6366F1] to-[#4F46E5] hover:from-[#818CF8] hover:to-[#6366F1] text-white text-xs font-bold font-mono uppercase flex items-center gap-2 transition-all shadow-[0_0_20px_rgba(99,102,241,0.25)] disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none"
+                className="px-5 py-2.5 rounded-lg bg-[#737DFF] hover:bg-[#9199FF] text-white text-sm font-semibold flex items-center gap-2 transition-colors disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none cursor-pointer"
               >
                 {isLoading ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>ANALYZING…</span>
+                    <span>Analyzing…</span>
                   </>
                 ) : (
                   <>
-                    <span>MAP ISSUE &amp; ANALYZE</span>
+                    <span>Map Issue &amp; Analyze</span>
                     <ArrowRight className="h-4 w-4" />
                   </>
                 )}
@@ -570,11 +674,12 @@ export const IssueMapper: React.FC<IssueMapperProps> = ({ repoName }) => {
         )}
       </div>
 
-      {/* ── 3. ANALYSIS PIPELINE STATUS INDICATOR ──────────────────────────── */}
-      <div className="p-4 bg-gradient-to-b from-[#0D1220]/90 to-[#070A12]/95 border border-white/[0.08] rounded-xl space-y-3 backdrop-blur-xl shadow-lg">
-        <div className="flex items-center justify-between text-[11px] font-mono text-[#94A3B8] uppercase tracking-wider">
-          <span className="font-bold text-[#818CF8]">ANALYSIS PIPELINE</span>
-          <span className={isLoading ? 'text-[#818CF8] font-bold' : plan ? 'text-[#34D399] font-bold' : 'text-[#64748B]'}>
+      {/* ── 3. ANALYSIS PIPELINE (ONLY WHILE LOADING) ───────────────────────── */}
+      {isLoading && (
+        <div className="p-4 bg-[#080A0F]/60 border border-white/[0.08] rounded-xl space-y-3">
+        <div className="flex items-center justify-between text-[11px] font-mono text-[#818895] uppercase tracking-wider">
+          <span className="font-bold text-[#737DFF]">ANALYSIS PIPELINE</span>
+          <span className={isLoading ? 'text-[#737DFF] font-bold' : plan ? 'text-[#35D3A0] font-bold' : 'text-[#818895]'}>
             {isLoading ? 'EXECUTING PIPELINE…' : plan ? 'PIPELINE COMPLETE' : 'STANDBY'}
           </span>
         </div>
@@ -589,14 +694,14 @@ export const IssueMapper: React.FC<IssueMapperProps> = ({ repoName }) => {
                 key={stg.id}
                 className={`p-2.5 rounded-lg border flex items-center justify-between gap-2 font-mono text-xs transition-all ${
                   isDone
-                    ? 'bg-[#10B981]/12 border-[#10B981]/30 text-[#34D399] shadow-[0_0_12px_rgba(16,185,129,0.12)]'
+                    ? 'bg-[#10B981]/12 border-[#10B981]/30 text-[#35D3A0] shadow-[0_0_12px_rgba(16,185,129,0.12)]'
                     : isActive
                     ? 'bg-[#6366F1]/20 border-[#818CF8] text-white shadow-[0_0_16px_rgba(99,102,241,0.25)]'
-                    : 'bg-[#07090E] border-white/[0.06] text-[#64748B]'
+                    : 'bg-[#07090E] border-white/[0.06] text-[#818895]'
                 }`}
               >
                 <div className="flex items-center gap-2 min-w-0">
-                  <span className={`text-[10px] font-bold shrink-0 ${isDone ? 'text-[#34D399]' : isActive ? 'text-[#818CF8]' : 'text-[#64748B]'}`}>
+                  <span className={`text-[10px] font-bold shrink-0 ${isDone ? 'text-[#35D3A0]' : isActive ? 'text-[#737DFF]' : 'text-[#818895]'}`}>
                     {stg.num}
                   </span>
                   <span className="font-semibold truncate text-[11px]">
@@ -605,9 +710,9 @@ export const IssueMapper: React.FC<IssueMapperProps> = ({ repoName }) => {
                 </div>
 
                 {isDone ? (
-                  <Check className="h-4 w-4 text-[#34D399] shrink-0" />
+                  <Check className="h-4 w-4 text-[#35D3A0] shrink-0" />
                 ) : isActive ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#818CF8] shrink-0" />
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#737DFF] shrink-0" />
                 ) : (
                   <Circle className="h-2 w-2 text-zinc-700 shrink-0" />
                 )}
@@ -615,13 +720,67 @@ export const IssueMapper: React.FC<IssueMapperProps> = ({ repoName }) => {
             );
           })}
         </div>
-      </div>
+        </div>
+      )}
+
+      {/* ── OPEN GITHUB ISSUES PICKER (WHEN IDLE) ──────────────────────────── */}
+      {!plan && !isLoading && !showHistory && (loadingOpenIssues || openIssues.length > 0) && (
+        <section className="p-5 rounded-xl border border-white/[0.08] bg-[#080A0F]/60 space-y-3.5">
+          <div className="flex items-center justify-between pb-2.5 border-b border-white/[0.07]">
+            <div>
+              <h3 className="text-sm font-sans font-semibold text-[#F4F5F7]">
+                Open GitHub Issues
+              </h3>
+              <p className="text-xs font-sans text-[#818895] mt-0.5">
+                Click any open issue from {selectedRepo} to map affected files and a fix plan.
+              </p>
+            </div>
+            {loadingOpenIssues && (
+              <Loader2 className="h-4 w-4 animate-spin text-[#737DFF]" />
+            )}
+          </div>
+
+          {openIssues.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {openIssues.map((gh) => (
+                <button
+                  key={gh.number}
+                  type="button"
+                  onClick={() => handleMapIssue(undefined, gh.title, gh.body || gh.html_url)}
+                  className="p-3.5 rounded-lg border border-white/[0.08] bg-transparent hover:border-[#737DFF] text-left transition-colors flex flex-col justify-between gap-2 cursor-pointer"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-sm font-sans font-medium text-[#F4F5F7] line-clamp-2">
+                      {gh.title}
+                    </span>
+                    <span className="text-xs font-mono text-[#737DFF] shrink-0">
+                      #{gh.number}
+                    </span>
+                  </div>
+                  {gh.labels.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {gh.labels.slice(0, 3).map((lbl) => (
+                        <span
+                          key={lbl}
+                          className="px-2 py-0.5 rounded bg-[#080A0F]/60 border border-white/[0.08] text-[11px] font-sans text-[#C3C7D0]"
+                        >
+                          {lbl}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* ── ERROR ALERT ────────────────────────────────────────────────────── */}
       {errorMsg && (
         <div
           role="alert"
-          className="p-4 rounded-xl border border-[#FF4D6D]/40 bg-gradient-to-r from-[#FF4D6D]/15 to-[#FF4D6D]/5 flex items-start gap-3.5 text-xs shadow-lg"
+          className="p-4 rounded-xl border border-[#FF4D6D]/40 bg-[#1A1118] flex items-start gap-3.5 text-xs"
         >
           <AlertTriangle className="h-5 w-5 text-[#FF4D6D] shrink-0 mt-0.5" aria-hidden="true" />
           <div className="space-y-1.5 font-mono">
@@ -638,390 +797,222 @@ export const IssueMapper: React.FC<IssueMapperProps> = ({ repoName }) => {
         </div>
       )}
 
-      {/* ── CASE 1: STANDBY / INITIAL STATE ────────────────────────────────── */}
-      {!plan && !isLoading && !errorMsg && (
-        <div className="p-10 text-center rounded-2xl border border-white/[0.08] bg-gradient-to-b from-[#0D1220]/90 to-[#070A12]/95 space-y-5 max-w-xl mx-auto shadow-2xl backdrop-blur-xl">
-          <div className="h-12 w-12 rounded-xl bg-[#6366F1]/10 border border-[#6366F1]/30 flex items-center justify-center text-[#818CF8] mx-auto shadow-[0_0_20px_rgba(99,102,241,0.2)]">
-            <Layers className="h-6 w-6" />
-          </div>
-          <div className="space-y-2">
-            <h3 className="text-sm sm:text-base font-bold font-mono text-[#F8FAFC] uppercase tracking-wider">
-              WAITING FOR ISSUE INPUT
-            </h3>
-            <p className="text-[11.5px] text-[#818CF8] font-mono font-semibold uppercase tracking-wider">
-              ISSUE &rarr; MODULES &rarr; SYMBOLS &rarr; DEPENDENCIES &rarr; IMPACT &rarr; PLAN
-            </p>
-            <p className="text-xs sm:text-[13px] text-[#94A3B8] max-w-md mx-auto font-sans leading-relaxed pt-1">
-              Describe the issue, bug report, error trace, or feature request. ARIA will map it against repository evidence, identify affected execution units, and formulate an ordered action plan.
-            </p>
-          </div>
-        </div>
-      )}
+
 
       {/* ── RESULTS ACTIVE VIEWPORT ────────────────────────────────────────── */}
       {plan && (
         <div ref={resultsRef} className="space-y-6">
-          {/* ── 4. EXECUTIVE SUMMARY & CONTINUOUS METRIC RAIL ────────────────── */}
-          <div className="space-y-4">
-            {/* Executive Issue Header Card */}
-            <div className="p-5 sm:p-6 rounded-xl border border-white/[0.08] bg-gradient-to-b from-[#0D1220]/95 to-[#070A12]/98 space-y-3.5 backdrop-blur-xl shadow-xl relative overflow-hidden">
-              <div className="absolute top-0 inset-x-0 h-px bg-gradient-to-r from-transparent via-[#818CF8]/40 to-transparent" />
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-white/[0.08]">
-                <div className="flex items-center gap-2.5 flex-wrap">
-                  <span className="text-[10px] font-mono font-bold text-[#818CF8] uppercase tracking-widest">
-                    MAPPED ISSUE FINDING
-                  </span>
-                  <span className="text-[10px] font-mono text-[#FF758F] uppercase px-2.5 py-0.5 rounded-md bg-[#FF4D6D]/12 border border-[#FF4D6D]/30 font-bold flex items-center gap-1.5">
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#FF4D6D]" />
-                    {plan.issue_type || 'BUG / DEFECT'}
-                  </span>
-                </div>
-                <div className="flex items-center gap-3 text-xs font-mono text-[#94A3B8]">
-                  <span>RELEVANT FILES: {plan.relevant_files.length}</span>
-                  <span>·</span>
-                  <span>STEPS: {plan.implementation_plan.length}</span>
-                </div>
+          {/* ── 4. ISSUE SUMMARY CARD ──────────────────────────────────────── */}
+          <div className="p-5 sm:p-6 rounded-xl border border-white/[0.08] bg-[#080A0F]/60 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-white/[0.07]">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <span className="text-xs font-sans font-semibold text-[#737DFF]">
+                  Issue Summary
+                </span>
+                <span className="text-[11px] font-mono text-[#FF758F] uppercase px-2.5 py-0.5 rounded-md bg-[#FF4D6D]/10 border border-[#FF4D6D]/30 font-semibold">
+                  {plan.issue_type || 'BUG'}
+                </span>
               </div>
-
-              <h3 className="font-mono text-base sm:text-xl font-bold text-[#F8FAFC] leading-snug">
-                {plan.issue_summary}
-              </h3>
+              {plan.affected_components && plan.affected_components.length > 0 && (
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {plan.affected_components.map((c, i) => (
+                    <span key={i} className="px-2.5 py-0.5 rounded-md bg-transparent border border-white/[0.08] text-[#C3C7D0] text-xs font-sans">
+                      {c}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
 
-            {/* Continuous Metric Rail */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div className="p-4 rounded-xl bg-gradient-to-b from-[#0D1220]/90 to-[#070A12]/95 border border-white/[0.08] shadow-md">
-                <span className="text-2xl sm:text-3xl font-extrabold font-mono text-[#F8FAFC] leading-none block">
+            <h3 className="font-sans text-lg sm:text-xl font-semibold text-[#F4F5F7] leading-snug">
+              {plan.issue_summary}
+            </h3>
+
+            <div className="grid grid-cols-3 gap-3 pt-1">
+              <div className="p-3.5 rounded-lg bg-transparent border border-white/[0.07]">
+                <span className="text-xl sm:text-2xl font-bold font-mono text-[#F4F5F7] block">
                   {plan.relevant_files.length}
                 </span>
-                <span className="text-[10px] font-bold text-[#94A3B8] uppercase tracking-wider font-mono block mt-2">
-                  TARGET FILES
+                <span className="text-xs font-sans text-[#818895] block mt-1">
+                  Target Files
                 </span>
               </div>
 
-              <div className="p-4 rounded-xl bg-gradient-to-b from-[#0D1220]/90 to-[#070A12]/95 border border-white/[0.08] shadow-md">
-                <span className="text-2xl sm:text-3xl font-extrabold font-mono text-[#C084FC] leading-none block">
-                  {plan.affected_components.length || 1}
+              <div className="p-3.5 rounded-lg bg-transparent border border-white/[0.07]">
+                <span className="text-xl sm:text-2xl font-bold font-mono text-[#35D3A0] block">
+                  {plan.confidence <= 1 ? Math.round(plan.confidence * 100) : Math.round(plan.confidence)}%
                 </span>
-                <span className="text-[10px] font-bold text-[#94A3B8] uppercase tracking-wider font-mono block mt-2">
-                  COMPONENTS
-                </span>
-              </div>
-
-              <div className="p-4 rounded-xl bg-gradient-to-b from-[#0D1220]/90 to-[#070A12]/95 border border-white/[0.08] shadow-md">
-                <span className="text-2xl sm:text-3xl font-extrabold font-mono text-[#34D399] leading-none block">
-                  {(plan.confidence * 100).toFixed(0)}%
-                </span>
-                <span className="text-[10px] font-bold text-[#94A3B8] uppercase tracking-wider font-mono block mt-2">
-                  CONFIDENCE
+                <span className="text-xs font-sans text-[#818895] block mt-1">
+                  Confidence
                 </span>
               </div>
 
-              <div className="p-4 rounded-xl bg-gradient-to-b from-[#0D1220]/90 to-[#070A12]/95 border border-white/[0.08] shadow-md">
-                <span className={`text-2xl sm:text-3xl font-extrabold font-mono uppercase leading-none block ${
-                  plan.complexity.toLowerCase() === 'high' ? 'text-[#FF758F]' : plan.complexity.toLowerCase() === 'medium' ? 'text-[#FCD34D]' : 'text-[#34D399]'
+              <div className="p-3.5 rounded-lg bg-transparent border border-white/[0.07]">
+                <span className={`text-xl sm:text-2xl font-bold font-mono uppercase block ${
+                  plan.complexity.toLowerCase() === 'high' ? 'text-[#FF758F]' : plan.complexity.toLowerCase() === 'medium' ? 'text-[#D8AE47]' : 'text-[#35D3A0]'
                 }`}>
                   {plan.complexity || 'LOW'}
                 </span>
-                <span className="text-[10px] font-bold text-[#94A3B8] uppercase tracking-wider font-mono block mt-2">
-                  COMPLEXITY
+                <span className="text-xs font-sans text-[#818895] block mt-1">
+                  Complexity
                 </span>
               </div>
             </div>
-
-            {/* Affected Domains Pill Bar */}
-            {plan.affected_components && plan.affected_components.length > 0 && (
-              <div className="flex items-center gap-2 flex-wrap text-xs font-mono">
-                <span className="text-[10px] text-[#64748B] uppercase font-bold">DOMAINS:</span>
-                {plan.affected_components.map((c, i) => (
-                  <span key={i} className="px-2.5 py-1 rounded-lg bg-white/5 border border-white/10 text-[#CBD5E1] text-[11px]">
-                    {c}
-                  </span>
-                ))}
-              </div>
-            )}
           </div>
 
-          {/* ── 5. AFFECTED MODULES & FILES ─────────────────────────────────── */}
-          <section className="p-5 sm:p-6 rounded-xl border border-white/[0.08] bg-gradient-to-b from-[#0D1220]/90 to-[#070A12]/95 space-y-4 backdrop-blur-xl shadow-lg">
-            <div className="space-y-1 pb-3 border-b border-white/[0.08]">
-              <h4 className="font-mono text-xs sm:text-sm font-bold text-[#F8FAFC] uppercase tracking-wider flex items-center gap-2">
-                <Layers className="h-4 w-4 text-[#818CF8]" />
-                AFFECTED MODULES ({plan.relevant_files.length})
-              </h4>
-              <p className="text-xs text-[#94A3B8] font-sans">
-                Repository files mapped as primary edit surfaces or context references. Click a row to focus actions.
-              </p>
-            </div>
-
-            <div className="space-y-4">
-              {moduleGroups.map((group, gIdx) => (
-                <div key={gIdx} className="space-y-2.5">
-                  <div className="flex items-center gap-2 text-[10.5px] font-mono text-[#818CF8] font-bold uppercase tracking-wider">
-                    <FolderGit2 className="h-3.5 w-3.5" />
-                    <span>{group.groupName}</span>
-                    <span className="text-[#64748B]">({group.files.length})</span>
-                  </div>
-
-                  <div className="space-y-2">
-                    {group.files.map((file, fIdx) => {
-                      const isSelected = selectedModuleFile === file;
-                      const isCopied = copiedFile === file;
-
-                      return (
-                        <div
-                          key={fIdx}
-                          onClick={() => setSelectedModuleFile(isSelected ? null : file)}
-                          className={`p-3 rounded-lg border transition-all cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs font-mono ${
-                            isSelected
-                              ? 'bg-gradient-to-r from-[#6366F1]/15 via-[#0D1220] to-[#070A12] border-[#818CF8] shadow-[0_0_16px_rgba(99,102,241,0.2)] border-l-4 border-l-[#818CF8]'
-                              : 'bg-[#07090E] border-white/[0.06] hover:border-white/10 hover:bg-[#0E1322]'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <span className="text-[10px] font-bold text-[#818CF8] shrink-0 w-4">
-                              {String(fIdx + 1).padStart(2, '0')}
-                            </span>
-                            <FileCode className="h-4 w-4 text-[#818CF8] shrink-0" />
-                            <FilePath
-                              path={file}
-                              tone="primary"
-                              size="sm"
-                              active={isSelected}
-                              className="min-w-0 font-medium"
-                            />
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleCopyFile(file);
-                              }}
-                              className="text-[#94A3B8] hover:text-white p-1 rounded transition-colors"
-                              title="Copy file path"
-                            >
-                              {isCopied ? <Check className="h-3.5 w-3.5 text-[#34D399]" /> : <Copy className="h-3.5 w-3.5" />}
-                            </button>
-                          </div>
-
-                          {/* Quick Actions */}
-                          <div className="flex items-center gap-3.5 shrink-0 text-[11px]">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                openInGraph(file);
-                              }}
-                              className="text-[#818CF8] hover:text-[#A5B4FC] flex items-center gap-0.5 uppercase transition-colors"
-                            >
-                              <span>View in Graph</span>
-                              <ArrowUpRight className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                openInCallGraph(file);
-                              }}
-                              className="text-[#818CF8] hover:text-[#A5B4FC] flex items-center gap-0.5 uppercase transition-colors"
-                            >
-                              <span>Call Graph</span>
-                              <ArrowUpRight className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                openInImpactAnalysis(file);
-                              }}
-                              className="text-[#818CF8] hover:text-[#A5B4FC] flex items-center gap-0.5 uppercase transition-colors"
-                            >
-                              <span>Impact</span>
-                              <ArrowUpRight className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </section>
-
-          {/* ── 6. TARGET EXECUTION SYMBOLS ─────────────────────────────────── */}
-          {targetSymbols.length > 0 && (
-            <section className="p-5 sm:p-6 rounded-xl border border-white/[0.08] bg-gradient-to-b from-[#0D1220]/90 to-[#070A12]/95 space-y-4 backdrop-blur-xl shadow-lg">
-              <div className="space-y-1 pb-3 border-b border-white/[0.08]">
-                <h4 className="font-mono text-xs sm:text-sm font-bold text-[#F8FAFC] uppercase tracking-wider flex items-center gap-2">
-                  <FileCode className="h-4 w-4 text-[#818CF8]" />
-                  AFFECTED SYMBOLS ({targetSymbols.length})
+          {/* ── 5. MODULAR GRID: AFFECTED FILES + BLAST RADIUS ─────────────── */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {/* Left Module: Affected Files */}
+            <section className="lg:col-span-7 p-5 rounded-xl border border-white/[0.08] bg-[#080A0F]/60 space-y-4">
+              <div className="pb-3 border-b border-white/[0.07]">
+                <h4 className="font-sans text-sm font-semibold text-[#F4F5F7] flex items-center gap-2">
+                  <Layers className="h-4 w-4 text-[#737DFF]" />
+                  Affected Files ({plan.relevant_files.length})
                 </h4>
-                <p className="text-xs text-[#94A3B8] font-sans">
-                  Functions, classes, and execution routines directly referenced by the issue plan.
-                </p>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 font-mono text-xs">
-                {targetSymbols.map((sym, idx) => (
-                  <div
-                    key={idx}
-                    className="p-3.5 rounded-lg border border-white/[0.06] bg-[#07090E] hover:bg-[#0E1322] hover:border-white/10 transition-all space-y-2"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 font-bold text-[#F8FAFC] truncate">
-                        <span className="h-2 w-2 rounded-full bg-[#34D399] shadow-[0_0_6px_rgba(52,211,153,0.8)]" />
-                        <span>{sym.name}</span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => openInCallGraph(sym.file)}
-                        className="text-[#818CF8] hover:text-[#A5B4FC] text-[10.5px] uppercase font-bold flex items-center gap-1 shrink-0"
-                      >
-                        <span>CALL GRAPH</span>
-                        <ArrowUpRight className="h-3.5 w-3.5" />
-                      </button>
+              <div className="space-y-4">
+                {moduleGroups.map((group, gIdx) => (
+                  <div key={gIdx} className="space-y-2">
+                    <div className="flex items-center gap-2 text-xs font-sans font-medium text-[#818895]">
+                      <FolderGit2 className="h-3.5 w-3.5 text-[#737DFF]" />
+                      <span>{group.groupName}</span>
                     </div>
-                    <div className="text-[11px] text-[#64748B] truncate">{sym.file}</div>
-                    <p className="text-[11.5px] text-[#94A3B8] font-sans leading-relaxed">{sym.reason}</p>
+
+                    <div className="space-y-2">
+                      {group.files.map((file, fIdx) => {
+                        const isSelected = selectedModuleFile === file;
+                        const isCopied = copiedFile === file;
+
+                        return (
+                          <div
+                            key={fIdx}
+                            onClick={() => setSelectedModuleFile(isSelected ? null : file)}
+                            className={`p-3 rounded-lg border transition-colors cursor-pointer flex items-center justify-between gap-2 text-xs font-mono ${
+                              isSelected
+                                ? 'bg-[#737DFF]/[0.08] border-[#737DFF]'
+                                : 'bg-transparent border-white/[0.07] hover:border-slate-500/70'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <FileCode className="h-4 w-4 text-[#737DFF] shrink-0" />
+                              <FilePath
+                                path={file}
+                                tone="primary"
+                                size="sm"
+                                active={isSelected}
+                                className="min-w-0 font-medium"
+                              />
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleCopyFile(file);
+                                }}
+                                className="text-[#818895] hover:text-white p-1.5 rounded transition-colors cursor-pointer"
+                                title="Copy file path"
+                              >
+                                {isCopied ? <Check className="h-3.5 w-3.5 text-[#35D3A0]" /> : <Copy className="h-3.5 w-3.5" />}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openInImpactAnalysis(file);
+                                }}
+                                className="px-2.5 py-1 rounded bg-[#080A0F]/60 border border-white/[0.08] text-[#C3C7D0] hover:text-white hover:border-[#818CF8] flex items-center gap-1 font-sans text-xs transition-colors cursor-pointer"
+                              >
+                                <span>Impact</span>
+                                <ArrowUpRight className="h-3 w-3" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
                 ))}
               </div>
             </section>
-          )}
 
-          {/* ── 7. DIRECTIONAL DEPENDENCY TRACE ─────────────────────────────── */}
-          <section className="p-5 sm:p-6 rounded-xl border border-white/[0.08] bg-gradient-to-b from-[#0D1220]/90 to-[#070A12]/95 space-y-4 backdrop-blur-xl shadow-lg font-mono text-xs">
-            <div className="space-y-1 pb-3 border-b border-white/[0.08]">
-              <h4 className="font-mono text-xs sm:text-sm font-bold text-[#F8FAFC] uppercase tracking-wider flex items-center gap-2">
-                <Network className="h-4 w-4 text-[#818CF8]" />
-                DIRECTIONAL DEPENDENCY TRACE
-              </h4>
-              <p className="text-xs text-[#94A3B8] font-sans">
-                Directional trace linking the issue finding across mapped modules, target files, and citation sources.
-              </p>
-            </div>
-
-            <div className="p-4 bg-[#07090E] border border-white/[0.06] rounded-xl space-y-3.5">
-              <div className="flex items-center gap-2">
-                <span className="h-2 w-2 rounded-full bg-[#34D399] shadow-[0_0_6px_rgba(52,211,153,0.8)]" />
-                <span className="font-bold text-[#34D399] uppercase text-xs sm:text-[13px]">
-                  ISSUE: {plan.issue_summary.toUpperCase()}
-                </span>
-              </div>
-
-              <div className="pl-3.5 border-l border-white/10 space-y-2.5">
-                <div className="text-[#CBD5E1]">
-                  <span className="text-[#818CF8] font-bold block mb-1.5">&darr; TARGET MODULES &amp; COMPONENTS</span>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    {plan.relevant_files.slice(0, 5).map((f, i) => (
-                      <span key={i} className="px-2.5 py-1 rounded-md bg-white/5 border border-white/10 text-[#F8FAFC] text-[11px]">
-                        {f.split('/').pop()}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="text-[#CBD5E1] pt-1">
-                  <span className="text-[#818CF8] font-bold block mb-1">&darr; RELEVANT STEP MUTATIONS</span>
-                  <span className="text-[11.5px] text-[#94A3B8] font-sans">
-                    {plan.implementation_plan.length} discrete operations compiled against repository AST.
-                  </span>
-                </div>
-
-                {plan.sources && plan.sources.length > 0 && (
-                  <div className="text-[#CBD5E1] pt-1">
-                    <span className="text-[#818CF8] font-bold block mb-1">&darr; CITATION SOURCES ({plan.sources.length})</span>
-                    <div className="flex items-center gap-2 flex-wrap text-[11px]">
-                      {plan.sources.slice(0, 4).map((s, i) => (
-                        <span key={i} className="text-[#94A3B8]">
-                          {s.split('/').pop()}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          </section>
-
-          {/* ── 8. QUANTIFIED CHANGE IMPACT & BLAST RADIUS ──────────────────── */}
-          <section className="p-5 sm:p-6 rounded-xl border border-white/[0.08] bg-gradient-to-b from-[#0D1220]/90 to-[#070A12]/95 space-y-4 backdrop-blur-xl shadow-lg font-mono">
-            <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-2 pb-3 border-b border-white/[0.08]">
-              <div>
-                <h4 className="text-xs sm:text-sm font-bold text-[#F8FAFC] uppercase tracking-wider flex items-center gap-2">
-                  <SlidersHorizontal className="h-4 w-4 text-[#818CF8]" />
-                  CHANGE IMPACT
+            {/* Right Module: Scope & Blast Radius */}
+            <section className="lg:col-span-5 p-5 rounded-xl border border-white/[0.08] bg-[#080A0F]/60 space-y-4">
+              <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/[0.07]">
+                <h4 className="font-sans text-sm font-semibold text-[#F4F5F7] flex items-center gap-2">
+                  <SlidersHorizontal className="h-4 w-4 text-[#737DFF]" />
+                  Blast Radius &amp; Scope
                 </h4>
-                <p className="text-xs text-[#94A3B8] font-sans mt-0.5">
-                  Quantified blast radius metrics for planning safe code modifications.
-                </p>
+                <button
+                  type="button"
+                  onClick={() =>
+                openInImpactAnalysis(
+                  plan.relevant_files[0] || '',
+                  plan.issue_summary
+                    ? `Assess impact of resolving "${plan.issue_summary}" across ${plan.relevant_files.slice(0, 3).join(', ')}`
+                    : undefined
+                )
+              }
+                  className="text-xs font-sans font-medium text-[#737DFF] hover:text-[#A5B4FC] flex items-center gap-1 transition-colors cursor-pointer"
+                >
+                  <span>Full Impact</span>
+                  <ArrowUpRight className="h-3.5 w-3.5" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => openInImpactAnalysis(plan.relevant_files[0] || '')}
-                className="text-[11px] font-bold text-[#818CF8] hover:text-[#A5B4FC] uppercase flex items-center gap-1 self-start sm:self-auto transition-colors"
-              >
-                <span>OPEN FULL IMPACT ANALYSIS</span>
-                <ArrowUpRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
 
-            {/* Metric Rail */}
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-              <div className="p-3.5 bg-[#07090E] border border-white/[0.06] rounded-lg">
-                <span className="text-xl font-extrabold text-[#F8FAFC] block">{plan.relevant_files.length}</span>
-                <span className="text-[9.5px] font-bold text-[#94A3B8] uppercase block mt-1">AFFECTED FILES</span>
+              <div className="grid grid-cols-2 gap-2.5 font-mono">
+                <div className="p-3 bg-transparent border border-white/[0.07] rounded-lg">
+                  <span className="text-lg font-bold text-[#F4F5F7] block">{plan.relevant_files.length}</span>
+                  <span className="text-[11px] font-sans text-[#818895] block mt-0.5">Affected Files</span>
+                </div>
+                <div className="p-3 bg-transparent border border-white/[0.07] rounded-lg">
+                  <span className="text-lg font-bold text-[#C084FC] block">{plan.affected_components.length || 1}</span>
+                  <span className="text-[11px] font-sans text-[#818895] block mt-0.5">Components</span>
+                </div>
+                <div className="p-3 bg-transparent border border-white/[0.07] rounded-lg">
+                  <span className="text-lg font-bold text-[#F4F5F7] block">{plan.implementation_plan.length}</span>
+                  <span className="text-[11px] font-sans text-[#818895] block mt-0.5">Action Steps</span>
+                </div>
+                <div className="p-3 bg-transparent border border-white/[0.07] rounded-lg">
+                  <span className={`text-lg font-bold uppercase block ${
+                    plan.complexity.toLowerCase() === 'high' ? 'text-[#FF758F]' : plan.complexity.toLowerCase() === 'medium' ? 'text-[#D8AE47]' : 'text-[#35D3A0]'
+                  }`}>
+                    {plan.complexity === 'high' ? 'HIGH' : plan.complexity === 'medium' ? 'MODERATE' : 'LOW'}
+                  </span>
+                  <span className="text-[11px] font-sans text-[#818895] block mt-0.5">Blast Radius</span>
+                </div>
               </div>
-              <div className="p-3.5 bg-[#07090E] border border-white/[0.06] rounded-lg">
-                <span className="text-xl font-extrabold text-[#C084FC] block">{plan.affected_components.length || 1}</span>
-                <span className="text-[9.5px] font-bold text-[#94A3B8] uppercase block mt-1">DOWNSTREAM</span>
-              </div>
-              <div className="p-3.5 bg-[#07090E] border border-white/[0.06] rounded-lg">
-                <span className="text-xl font-extrabold text-[#F8FAFC] block">{plan.implementation_plan.length}</span>
-                <span className="text-[9.5px] font-bold text-[#94A3B8] uppercase block mt-1">STEP TARGETS</span>
-              </div>
-              <div className="p-3.5 bg-[#07090E] border border-white/[0.06] rounded-lg">
-                <span className="text-xl font-extrabold text-[#64748B] block">UNKNOWN</span>
-                <span className="text-[9.5px] font-bold text-[#94A3B8] uppercase block mt-1">TEST IMPACT</span>
-              </div>
-              <div className="p-3.5 bg-[#07090E] border border-white/[0.06] rounded-lg">
-                <span className={`text-xl font-extrabold uppercase block ${
-                  plan.complexity.toLowerCase() === 'high' ? 'text-[#FF758F]' : plan.complexity.toLowerCase() === 'medium' ? 'text-[#FCD34D]' : 'text-[#34D399]'
-                }`}>
-                  {plan.complexity === 'high' ? 'HIGH' : plan.complexity === 'medium' ? 'MODERATE' : 'LOW'}
-                </span>
-                <span className="text-[9.5px] font-bold text-[#94A3B8] uppercase block mt-1">BLAST RADIUS</span>
-              </div>
-            </div>
 
-            {/* Interpretation Card */}
-            {impactInterpretation && (
-              <div className="p-4 bg-[#07090E] border border-white/[0.06] rounded-xl space-y-2">
-                <span className={`text-[10px] font-mono font-bold uppercase px-2.5 py-0.5 rounded-md border inline-block ${impactInterpretation.badgeClass}`}>
-                  {impactInterpretation.label}
-                </span>
-                <p className="text-xs text-[#CBD5E1] font-sans leading-relaxed">
-                  {impactInterpretation.description}
-                </p>
-              </div>
-            )}
-          </section>
+              {impactInterpretation && (
+                <div className="p-3.5 bg-transparent border border-white/[0.07] rounded-lg space-y-2">
+                  <span className={`text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded border inline-block ${impactInterpretation.badgeClass}`}>
+                    {impactInterpretation.label}
+                  </span>
+                  <p className="text-xs sm:text-[13px] text-[#C3C7D0] font-sans leading-relaxed">
+                    {impactInterpretation.description}
+                  </p>
+                </div>
+              )}
+            </section>
+          </div>
 
           {/* ── 9. IMPLEMENTATION PLAN (VERTICAL TIMELINE WITH CHECKBOXES) ───── */}
-          <section className="p-5 sm:p-6 rounded-xl border border-white/[0.08] bg-gradient-to-b from-[#0D1220]/90 to-[#070A12]/95 space-y-4 backdrop-blur-xl shadow-lg">
+          <section className="p-5 sm:p-6 rounded-xl border border-white/[0.08] bg-[#080A0F]/60 space-y-4  shadow-lg">
             <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-2 pb-3 border-b border-white/[0.08]">
               <div>
-                <h4 className="font-mono text-xs sm:text-sm font-bold text-[#F8FAFC] uppercase tracking-wider flex items-center gap-2">
-                  <ListChecks className="h-4 w-4 text-[#818CF8]" />
+                <h4 className="font-mono text-xs sm:text-sm font-bold text-[#F4F5F7] uppercase tracking-wider flex items-center gap-2">
+                  <ListChecks className="h-4 w-4 text-[#737DFF]" />
                   ACTION PLAN ({plan.implementation_plan.length} STEPS)
                 </h4>
-                <p className="text-xs text-[#94A3B8] font-sans mt-0.5">
+                <p className="text-xs text-[#818895] font-sans mt-0.5">
                   Ordered chronological steps compiled from static code relationships and AST references.
                 </p>
               </div>
 
               <div className="flex items-center gap-2 self-start sm:self-auto font-mono text-xs">
-                <span className="text-[#34D399] font-bold">
+                <span className="text-[#35D3A0] font-bold">
                   {completedCount} OF {plan.implementation_plan.length} COMPLETED
                 </span>
               </div>
@@ -1039,8 +1030,8 @@ export const IssueMapper: React.FC<IssueMapperProps> = ({ repoName }) => {
                       onClick={() => handleToggleStep(step.step_number)}
                       className={`absolute -left-6 top-1 h-5 w-5 rounded-full border flex items-center justify-center cursor-pointer transition-all ${
                         isChecked
-                          ? 'border-[#10B981] bg-[#10B981]/20 text-[#34D399] shadow-[0_0_8px_rgba(52,211,153,0.5)]'
-                          : 'border-[#818CF8] bg-[#0A0D14] text-[#818CF8]'
+                          ? 'border-[#10B981] bg-[#10B981]/20 text-[#35D3A0] shadow-[0_0_8px_rgba(52,211,153,0.5)]'
+                          : 'border-[#818CF8] bg-[#0A0D14] text-[#737DFF]'
                       }`}
                       title={isChecked ? 'Mark step as incomplete' : 'Mark step as completed'}
                     >
@@ -1061,54 +1052,66 @@ export const IssueMapper: React.FC<IssueMapperProps> = ({ repoName }) => {
                     >
                       <div className="flex items-center justify-between gap-2 text-xs">
                         <div className="flex items-center gap-2">
-                          <span className="text-[10.5px] font-bold text-[#818CF8] uppercase tracking-wider">
+                          <span className="text-[10.5px] font-bold text-[#737DFF] uppercase tracking-wider">
                             STEP {String(step.step_number).padStart(2, '0')}
                           </span>
-                          <span className="text-[10px] text-[#64748B]">·</span>
-                          <span className="text-[10.5px] text-[#94A3B8]">
+                          <span className="text-[10px] text-[#818895]">·</span>
+                          <span className="text-[10.5px] text-[#818895]">
                             {step.files_to_modify.length} FILE TARGET{step.files_to_modify.length === 1 ? '' : 'S'}
                           </span>
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={() => handleToggleStep(step.step_number)}
-                          className="flex items-center gap-1.5 text-[11px] text-[#94A3B8] hover:text-white uppercase transition-colors"
-                        >
-                          {isChecked ? (
-                            <>
-                              <CheckSquare className="h-4 w-4 text-[#34D399]" />
-                              <span className="text-[#34D399] font-bold">DONE</span>
-                            </>
-                          ) : (
-                            <>
-                              <Square className="h-4 w-4" />
-                              <span>MARK DONE</span>
-                            </>
-                          )}
-                        </button>
+                        <div className="flex items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={() => openStepInChat(step)}
+                            className="flex items-center gap-1 text-[11px] font-sans font-medium text-[#737DFF] hover:text-white transition-colors cursor-pointer"
+                            title="Draft fix for this step in Chat"
+                          >
+                            <MessageSquareCode className="h-3.5 w-3.5" />
+                            <span>Draft Fix</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleToggleStep(step.step_number)}
+                            className="flex items-center gap-1.5 text-[11px] text-[#818895] hover:text-white uppercase transition-colors cursor-pointer"
+                          >
+                            {isChecked ? (
+                              <>
+                                <CheckSquare className="h-4 w-4 text-[#35D3A0]" />
+                                <span className="text-[#35D3A0] font-bold">DONE</span>
+                              </>
+                            ) : (
+                              <>
+                                <Square className="h-4 w-4" />
+                                <span>MARK DONE</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
                       </div>
 
                       {/* Description */}
-                      <p className={`text-xs sm:text-[13px] font-sans leading-relaxed ${isChecked ? 'text-[#64748B] line-through' : 'text-[#F8FAFC]'}`}>
+                      <p className={`text-sm font-sans leading-relaxed ${isChecked ? 'text-[#818895] line-through' : 'text-[#F4F5F7]'}`}>
                         {step.description}
                       </p>
 
                       {/* Files to modify */}
                       {step.files_to_modify && step.files_to_modify.length > 0 && (
-                        <div className="pt-2.5 border-t border-white/[0.06] flex items-center gap-2 flex-wrap text-xs">
-                          <CornerDownRight className="h-3.5 w-3.5 text-[#64748B] shrink-0" />
-                          <span className="text-[10px] text-[#64748B] uppercase">FILES:</span>
+                        <div className="pt-2.5 border-t border-white/[0.07] flex items-center gap-2 flex-wrap text-xs">
+                          <CornerDownRight className="h-3.5 w-3.5 text-[#818895] shrink-0" />
+                          <span className="text-[10px] text-[#818895] uppercase">FILES:</span>
                           {step.files_to_modify.map((f, fIdx) => (
                             <button
                               key={fIdx}
                               type="button"
-                              onClick={() => openInGraph(f)}
-                              className="px-2.5 py-1 rounded-md bg-white/5 border border-white/10 text-[#CBD5E1] hover:text-[#818CF8] hover:border-[#818CF8]/40 text-[11px] flex items-center gap-1 transition-all"
-                              title="Inspect file in Graph"
+                              onClick={() => openInImpactAnalysis(f)}
+                              className="px-2.5 py-1 rounded-md bg-transparent border border-white/[0.08] text-[#C3C7D0] hover:text-white hover:border-[#818CF8] text-xs flex items-center gap-1 transition-colors cursor-pointer"
+                              title="Inspect impact of this file"
                             >
                               <span>{f}</span>
-                              <ArrowUpRight className="h-3 w-3 text-[#818CF8]" />
+                              <ArrowUpRight className="h-3 w-3 text-[#737DFF]" />
                             </button>
                           ))}
                         </div>
@@ -1121,55 +1124,46 @@ export const IssueMapper: React.FC<IssueMapperProps> = ({ repoName }) => {
           </section>
 
           {/* ── 10. PERSISTENT BOTTOM ACTION BAR ─────────────────────────────── */}
-          <div className="p-4 bg-gradient-to-b from-[#0D1220]/95 to-[#070A12]/98 border border-white/[0.08] rounded-xl flex flex-wrap items-center justify-between gap-3 backdrop-blur-xl shadow-xl">
+          <div className="p-4 bg-[#080A0F]/60 border border-white/[0.08] rounded-xl flex flex-wrap items-center justify-between gap-3">
             <button
               type="button"
-              onClick={() => openInImpactAnalysis(plan.relevant_files[0] || '')}
-              className="px-5 py-2.5 rounded-lg bg-gradient-to-r from-[#6366F1] to-[#4F46E5] hover:from-[#818CF8] hover:to-[#6366F1] border border-indigo-400/30 text-white text-xs font-bold font-mono uppercase flex items-center gap-2 transition-all shadow-[0_0_16px_rgba(99,102,241,0.25)] focus-visible:outline-none"
+              onClick={() =>
+                openInImpactAnalysis(
+                  plan.relevant_files[0] || '',
+                  plan.issue_summary
+                    ? `Assess impact of resolving "${plan.issue_summary}" across ${plan.relevant_files.slice(0, 3).join(', ')}`
+                    : undefined
+                )
+              }
+              className="px-5 py-2.5 rounded-lg bg-[#737DFF] hover:bg-[#9199FF] text-white text-sm font-semibold font-sans flex items-center gap-2 transition-colors focus-visible:outline-none cursor-pointer"
             >
-              <span>VIEW IMPACT ANALYSIS</span>
+              <span>View Impact Analysis</span>
               <ArrowRight className="h-4 w-4" />
             </button>
 
             <div className="flex items-center gap-2.5 flex-wrap">
               <button
                 type="button"
-                onClick={() => openInGraph(plan.relevant_files[0] || '')}
-                className="px-3.5 py-2 rounded-lg bg-[#07090E] hover:bg-[#0E1322] border border-white/10 text-[#94A3B8] hover:text-white text-xs font-mono font-bold uppercase transition-colors"
-              >
-                FILE GRAPH &nearr;
-              </button>
-
-              <button
-                type="button"
-                onClick={() => openInCallGraph(plan.relevant_files[0] || '')}
-                className="px-3.5 py-2 rounded-lg bg-[#07090E] hover:bg-[#0E1322] border border-white/10 text-[#94A3B8] hover:text-white text-xs font-mono font-bold uppercase transition-colors"
-              >
-                CALL GRAPH &nearr;
-              </button>
-
-              <button
-                type="button"
                 onClick={openInChat}
-                className="px-4 py-2 rounded-lg bg-[#07090E] hover:bg-[#0E1322] border border-white/10 text-[#818CF8] hover:text-white text-xs font-mono font-bold uppercase flex items-center gap-2 transition-colors"
+                className="px-4 py-2 rounded-lg bg-transparent hover:bg-white/[0.04] border border-white/[0.08] text-[#C3C7D0] hover:text-white text-xs font-sans font-semibold flex items-center gap-2 transition-colors cursor-pointer"
               >
-                <Sparkles className="h-4 w-4 text-[#818CF8]" />
-                <span>OPEN IN CHAT</span>
+                <Sparkles className="h-4 w-4 text-[#737DFF]" />
+                <span>Open in Chat</span>
               </button>
 
               <button
                 type="button"
                 onClick={handleCopyMarkdownPlan}
-                className="px-3.5 py-2 rounded-lg bg-[#07090E] hover:bg-[#0E1322] border border-white/10 text-[#94A3B8] hover:text-white text-xs font-mono font-bold uppercase flex items-center gap-2 transition-colors"
+                className="px-3.5 py-2 rounded-lg bg-transparent hover:bg-white/[0.04] border border-white/[0.08] text-[#C3C7D0] hover:text-white text-xs font-sans font-semibold flex items-center gap-2 transition-colors cursor-pointer"
               >
                 {copiedPlan ? (
                   <>
-                    <Check className="h-4 w-4 text-[#34D399]" />
-                    <span className="text-[#34D399]">PLAN COPIED</span>
+                    <Check className="h-4 w-4 text-[#35D3A0]" />
+                    <span className="text-[#35D3A0]">PLAN COPIED</span>
                   </>
                 ) : (
                   <>
-                    <Copy className="h-4 w-4 text-[#818CF8]" />
+                    <Copy className="h-4 w-4 text-[#737DFF]" />
                     <span>COPY PLAN</span>
                   </>
                 )}

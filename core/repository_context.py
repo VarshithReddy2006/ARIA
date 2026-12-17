@@ -7,7 +7,6 @@ from typing import Any, Dict, Optional
 
 import networkx as nx
 
-from models.api_surface import APISurface
 from models.churn import ChurnSummary
 from models.symbol import SymbolIndex
 from core.cache import AnalysisCache
@@ -179,32 +178,6 @@ class RepositoryContext:
     def git_history(self) -> Optional[ChurnSummary]:
         """Lazy load default (30-day) git churn history summary."""
         return self.get_git_history(30)
-
-    @property
-    def api_surface(self) -> Optional[APISurface]:
-        """Lazy load APISurface model."""
-        key = "api_surface"
-        schema_version = 1
-        cached = self._cache.get(self._repo_name, key, schema_version)
-        if cached is not None:
-            return cached
-
-        data = self._store.load(self._repo_name, key)
-        if data is None:
-            return None
-
-        try:
-            filtered = {k: v for k, v in data.items() if not k.startswith("_")}
-            surface = APISurface.model_validate(filtered)
-            self._cache.set(self._repo_name, key, surface, schema_version)
-            return surface
-        except Exception as exc:
-            logger.error(
-                "Failed to validate APISurface for %s: %s",
-                self._repo_name,
-                exc,
-            )
-            return None
 
     @property
     def module_stability(self) -> Optional[Dict[str, Any]]:

@@ -37,22 +37,11 @@ tree-sitter-python>=0.21.0,<0.22.0
 tree-sitter-javascript>=0.21.0,<0.22.0
 tree-sitter-typescript>=0.21.0,<0.22.0
 
-# Centralised configuration & CLI
+# Centralised configuration
 pydantic-settings>=2.0.0
-typer>=0.9.0
 
 # Google GenAI SDK (2.22.0+ for modern Auth-Key and Gemini 2.5/3.x compatibility)
 google-genai>=2.22.0
 
-# Model Context Protocol (MCP) server SDK.
-# Upper bound is deliberate: SDK 2.x removed mcp.server.fastmcp and the FastMCP
-# class entirely (replaced by mcp.server.mcpserver), so 2.x cannot import this
-# codebase's MCP layer. See docs/MCP_RELEASE_READINESS.md for the migration path.
-mcp[cli]>=1.0.0,<2
-
-# Hugging Face Spaces Gradio SDK & Telemetry
-gradio>=4.0.0
+# Process / memory telemetry
 psutil>=5.9.0
-
-# Azure Storage Queue for background job dispatch
-azure-storage-queue>=12.14.0

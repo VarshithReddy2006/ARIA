@@ -1,30 +1,35 @@
+# syntax=docker/dockerfile:1.7
 # ============================================================
-# Dockerfile.api — ARIA FastAPI backend
-#
-# API only. The dashboard is a separate service built by Dockerfile.frontend.
-#
-# This image previously also ran `astro build` and copied frontend/dist in. That
-# was dead weight: the frontend is configured with `output: 'server'`, so the
-# build emits no top-level index.html and the backend's StaticFiles mount could
-# never serve it. Dropping the stage removes the whole Node toolchain from the
-# API build.
+# Dockerfile.api — ARIA FastAPI Backend (CPU-Optimized Build)
 # ============================================================
 
-# Stage 1: Install Python Dependencies
+# Stage 1: Install Python Dependencies with uv + CPU-only PyTorch
 FROM python:3.11-slim AS backend-builder
+
+COPY --from=ghcr.io/astral-sh/uv:0.6 /uv /usr/local/bin/uv
 
 WORKDIR /app
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-    git \
-    gcc \
-    g++ \
-    libc-dev \
+       gcc \
+       g++ \
+       libc-dev \
     && rm -rf /var/lib/apt/lists/*
 
+RUN uv venv /opt/venv
+
 COPY requirements.txt ./
-RUN pip install --no-cache-dir --user -r requirements.txt
+# Install CPU-only PyTorch (~180 MB) first so sentence-transformers never pulls
+# ~5 GB of NVIDIA CUDA / cuDNN / Triton wheels into a CPU container.
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv pip install --python /opt/venv/bin/python --link-mode=copy \
+      --index-url https://download.pytorch.org/whl/cpu \
+      torch \
+    && uv pip install --python /opt/venv/bin/python --link-mode=copy \
+      --extra-index-url https://download.pytorch.org/whl/cpu \
+      --index-strategy unsafe-best-match \
+      -r requirements.txt
 
 
 # Stage 2: Production API
@@ -32,55 +37,52 @@ FROM python:3.11-slim AS production
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    HOME=/home/appuser
+    HOME=/home/appuser \
+    PATH=/opt/venv/bin:$PATH \
+    PYTHONPATH=/app \
+    APP_ENV=production \
+    LOG_FORMAT=json \
+    PORT=8001 \
+    VECTOR_STORE_BACKEND=chroma \
+    EMBEDDING_MODEL=BAAI/bge-base-en-v1.5 \
+    EMBEDDING_BACKEND=onnx \
+    EMBEDDING_ONNX_QUANTIZATION=int8 \
+    EMBEDDING_ENCODE_BATCH_SIZE=16 \
+    EMBEDDING_MAX_LENGTH=384 \
+    ARIA_MAX_EMBED_CHUNKS=1500
 
 WORKDIR /app
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd \
-    --create-home \
-    --uid 10001 \
-    --shell /usr/sbin/nologin \
-    appuser
+    && useradd --create-home --uid 10001 --shell /usr/sbin/nologin appuser
 
-COPY --from=backend-builder --chown=10001:10001 \
-    /root/.local /home/appuser/.local
+COPY --from=backend-builder --chown=10001:10001 /opt/venv /opt/venv
 
-ENV PATH=/home/appuser/.local/bin:$PATH \
-    PYTHONPATH=/home/appuser/.local/lib/python3.11/site-packages:/app
-
-COPY --chown=10001:10001 backend/  ./backend
-COPY --chown=10001:10001 core/     ./core
-COPY --chown=10001:10001 services/ ./services
-COPY --chown=10001:10001 models/   ./models
-COPY --chown=10001:10001 storage/  ./storage
-COPY --chown=10001:10001 agents/   ./agents
-COPY --chown=10001:10001 memory/   ./memory
-COPY --chown=10001:10001 utils/    ./utils
-COPY --chown=10001:10001 ria/      ./ria
-COPY --chown=10001:10001 mcp/      ./mcp
+# Active backend packages only
+COPY --chown=10001:10001 backend/        ./backend
+COPY --chown=10001:10001 core/           ./core
+COPY --chown=10001:10001 services/       ./services
+COPY --chown=10001:10001 models/         ./models
+COPY --chown=10001:10001 storage/        ./storage
+COPY --chown=10001:10001 agents/         ./agents
+COPY --chown=10001:10001 memory/         ./memory
+COPY --chown=10001:10001 utils/          ./utils
 COPY --chown=10001:10001 infrastructure/ ./infrastructure
-COPY --chown=10001:10001 pyproject.toml ./pyproject.toml
+COPY --chown=10001:10001 pyproject.toml  ./pyproject.toml
 
 RUN mkdir -p \
-    /app/data \
-    /home/appuser/.repo_intelligence/cloned_repos \
-    /home/appuser/.cache \
+      /app/data \
+      /home/appuser/.repo_intelligence/cloned_repos \
+      /home/appuser/.cache \
     && chown -R appuser:appuser /app /home/appuser
 
 EXPOSE 8001
 
-ENV APP_ENV=production \
-    LOG_FORMAT=json \
-    PORT=8001
-
-# Drop privileges. This image created `appuser` but never switched to it, so it
-# ran the API as root while the equivalent ./Dockerfile did not.
 USER appuser
 
-HEALTHCHECK --interval=30s --timeout=10s --start-period=240s --retries=5 \
+HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=5 \
     CMD ["python", "-c", "import os,sys,urllib.request; p=os.getenv('PORT','8001'); sys.exit(0 if urllib.request.urlopen(f'http://127.0.0.1:{p}/health', timeout=5).status==200 else 1)"]
 
 CMD ["sh", "-c", "exec python -u -m uvicorn backend.api:app --host 0.0.0.0 --port ${PORT:-8001}"]

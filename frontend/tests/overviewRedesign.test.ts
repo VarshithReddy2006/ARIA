@@ -41,12 +41,9 @@ describe('Repository Overview Redesign — Architecture & Verification', () => {
     assert.ok(heroSrc.includes('bg-success'), 'INDEXED dot must have healthy green styling');
   });
 
-  // ── 4. Real Health Score & Invariants ────────────────────────────────────
-  test('4. Health score uses real API data without hardcoded scores', () => {
+  // ── 4. Real Data Invariants (No Hardcoded Scores) ─────────────────────────
+  test('4. Overview does not render hardcoded scores', () => {
     const overviewSrc = read(OVERVIEW);
-    assert.ok(overviewSrc.includes('health ?'), 'Health score must conditionally render real score or placeholder');
-    assert.ok(overviewSrc.includes('Grade'), 'Grade must be displayed when health is available');
-    assert.ok(overviewSrc.includes('Meter'), 'Health meter must be rendered');
     assert.ok(!overviewSrc.includes('98.4'), 'No hardcoded score 98.4 allowed');
   });
 
@@ -111,40 +108,29 @@ describe('Repository Overview Redesign — Architecture & Verification', () => {
     assert.equal(total, 6, 'All unique dependencies must be classified');
   });
 
-  // ── 10 & 11. Architecture Relationships vs Empty State ───────────────────
-  test('10 & 11. Architecture snapshot handles both relationships and compact empty states', () => {
+  // ── 10 & 11. Overview Sections (Summary, Tech Stack & Metrics, Quick Actions)
+  test('10 & 11. Overview renders clean Summary and Tech Stack sections', () => {
     const overviewSrc = read(OVERVIEW);
-    assert.ok(
-      overviewSrc.includes('architecture.relationships.length > 0'),
-      'Overview must branch on relationship existence',
-    );
-    assert.ok(
-      overviewSrc.includes('No component relationships detected'),
-      'Compact empty state copy must be present',
-    );
-    assert.ok(
-      overviewSrc.includes('Inspect File Graph'),
-      'Inspect File Graph action must be present in empty state',
-    );
+    assert.ok(overviewSrc.includes('Repository Summary'), 'Summary section must be present');
+    assert.ok(overviewSrc.includes('Tech Stack'), 'Tech Stack & Metrics section must be present');
   });
 
   // ── 12 & 13. Entry Points Grouping & Truncation ──────────────────────────
   test('12 & 13. Entry points group duplicates and indicate overflow', () => {
     const overviewSrc = read(OVERVIEW);
-    assert.ok(overviewSrc.includes('ENTRY POINTS'), 'Entry points section must be labelled');
+    assert.ok(overviewSrc.includes('Entry Points'), 'Entry points section must be labelled');
     assert.ok(overviewSrc.includes('groupedEntryPoints'), 'Grouped entry points must be consumed');
-    assert.ok(overviewSrc.includes('more entry files detected') || overviewSrc.includes('more'), 'Overflow indicator must be present');
+    assert.ok(overviewSrc.includes('more'), 'Overflow indicator must be present');
   });
 
-  // ── 14. Recommended Next Actions ─────────────────────────────────────────
-  test('14. Recommended next actions are derived from signals', () => {
+  // ── 14. Quick Actions ────────────────────────────────────────────────────
+  test('14. Quick actions navigate to core workflows', () => {
     const overviewSrc = read(OVERVIEW);
-    assert.ok(overviewSrc.includes('WHAT SHOULD YOU INSPECT NEXT?'), 'Recommended next title must be declared');
-    assert.ok(overviewSrc.includes('Explore Dependency Hotspots'), 'Dependency recommendation must exist');
-    assert.ok(overviewSrc.includes('Inspect Architecture Graph'), 'Architecture recommendation must exist');
-    assert.ok(overviewSrc.includes('Follow Reading Path'), 'Reading path recommendation must exist');
-    assert.ok(overviewSrc.includes('Review Health Report'), 'Health report recommendation must exist');
-    assert.ok(overviewSrc.includes('Ask ARIA'), 'Ask ARIA recommendation must exist');
+    assert.ok(overviewSrc.includes('Quick Actions'), 'Quick Actions title must be declared');
+    assert.ok(overviewSrc.includes('Reading Path'), 'Reading Path action must exist');
+    assert.ok(overviewSrc.includes('Ask ARIA'), 'Ask ARIA action must exist');
+    assert.ok(overviewSrc.includes('PR Review'), 'PR Review action must exist');
+    assert.ok(overviewSrc.includes('Impact Analysis'), 'Impact Analysis action must exist');
   });
 
   // ── 15, 16, 17. States: Loading, Degraded, Error ─────────────────────────
@@ -159,8 +145,7 @@ describe('Repository Overview Redesign — Architecture & Verification', () => {
   // ── 18. Missing Optional Fields Handling ─────────────────────────────────
   test('18. Missing optional fields do not crash the component', () => {
     const overviewSrc = read(OVERVIEW);
-    assert.ok(overviewSrc.includes('primaryLanguage || \'—\'') || overviewSrc.includes('primaryLanguage ||'), 'Primary language fallback must exist');
-    assert.ok(overviewSrc.includes('insights.length === 0'), 'Insights empty check must exist');
+    assert.ok(overviewSrc.includes("primaryLanguage || '—'"), 'Primary language fallback must exist');
     assert.ok(overviewSrc.includes('techGroups.length === 0'), 'Tech groups empty check must exist');
   });
 
@@ -226,26 +211,25 @@ describe('Repository Overview Redesign — Architecture & Verification', () => {
     assert.equal(result.pipelineSteps, undefined, 'Must not invent fake execution pipeline');
   });
 
-  test('22. Overview component renders About This Repository and Key Capabilities', () => {
+  test('22. Overview component renders Summary and Tech Stack sections', () => {
     const overviewSrc = read(OVERVIEW);
-    assert.ok(overviewSrc.includes('ABOUT THIS REPOSITORY'), 'Overview must render About section');
-    assert.ok(overviewSrc.includes('KEY CAPABILITIES'), 'Overview must render Key Capabilities section');
+    assert.ok(overviewSrc.includes('Repository Summary'), 'Overview must render Summary section');
+    assert.ok(overviewSrc.includes('Tech Stack'), 'Overview must render Tech Stack section');
     assert.ok(overviewSrc.includes('deriveRepoBrief'), 'Overview must use deriveRepoBrief');
   });
 
-  // ── 23. Reading Path Preview & Inspection Action ──────────────────────────
-  test('23. Overview renders Reading Path Preview with step sequence and follow CTA', () => {
+  // ── 23. Quick Actions Navigation ──────────────────────────────────────────
+  test('23. Overview renders Quick Actions with Reading Path CTA', () => {
     const overviewSrc = read(OVERVIEW);
-    assert.ok(overviewSrc.includes('READING PATH PREVIEW'), 'Reading path preview section must exist');
-    assert.ok(overviewSrc.includes('Follow Reading Path'), 'Follow Reading Path CTA must exist');
+    assert.ok(overviewSrc.includes('Quick Actions'), 'Quick Actions section must exist');
+    assert.ok(overviewSrc.includes('Reading Path'), 'Reading Path action must exist');
   });
 
-  // ── 24. Structured Attention Findings (What / Evidence / Caveat) ───────────
-  test('24. What Needs Attention renders structured What, Evidence, and Caveat blocks', () => {
+  // ── 24. Clean UI without Micro-Badges ─────────────────────────────────────
+  test('24. Overview avoids noisy VERIFIED EVIDENCE / INFERRED micro-badges', () => {
     const overviewSrc = read(OVERVIEW);
-    assert.ok(overviewSrc.includes('WHAT'), 'Must render WHAT label');
-    assert.ok(overviewSrc.includes('EVIDENCE'), 'Must render EVIDENCE label');
-    assert.ok(overviewSrc.includes('CAVEAT'), 'Must render CAVEAT label');
+    assert.ok(!overviewSrc.includes('VERIFIED EVIDENCE'), 'Must not render VERIFIED EVIDENCE badge');
+    assert.ok(!overviewSrc.includes('DERIVED FROM ARTIFACTS'), 'Must not render DERIVED FROM ARTIFACTS badge');
   });
 
   // ── 25. Confidence States Representation ──────────────────────────────────

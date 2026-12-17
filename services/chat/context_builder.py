@@ -329,6 +329,14 @@ class ContextBuilder:
                 f"{code_section}\n"
                 f"{'=' * 50}"
             )
+        elif not code_chunks:
+            prompt_parts.append(
+                "## Source Code Status\n"
+                "[NO_SOURCE_CODE_RETRIEVED: Zero source code chunks were retrieved for this query. "
+                "Do NOT invent or guess symbol names, function signatures, props, state flags, "
+                "test runners (e.g. Jest vs Vitest), or implementation details. Explicitly state "
+                "that the source lines were not retrieved.]"
+            )
 
         prompt_parts.append(f"## Question\n{question}")
 

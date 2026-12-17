@@ -1,14 +1,5 @@
 import React from 'react';
-import { ArrowUpRight } from 'lucide-react';
 import type { ExampleRepo } from '../../lib/useRepoAnalysis';
-
-/* ─────────────────────────────────────────────────────────────────────────────
- * SampleCodebases — chapter 11.
- *
- * Deliberately secondary to the input above it: three quiet rows separated by
- * hairlines, no card chrome, no accent fills. They are a shortcut, not a
- * competing call to action.
- * ────────────────────────────────────────────────────────────────────────── */
 
 interface Props {
   repos: ExampleRepo[];
@@ -20,47 +11,26 @@ export const SampleCodebases: React.FC<Props> = ({ repos, disabled = false, onSe
   if (repos.length === 0) return null;
 
   return (
-    <section aria-label="Sample codebases">
-      <div className="flex items-baseline justify-between mb-2">
-        <span className="mono-label">SAMPLE CODEBASES</span>
-        <span className="mono-detail" style={{ fontSize: 10 }}>
-          Click to load
-        </span>
-      </div>
+    <section aria-label="Sample codebases" className="flex flex-wrap items-center justify-center gap-3">
+      <span className="font-mono text-[10px] uppercase tracking-[0.22em] text-[#71717A]">
+        SAMPLE CODEBASES
+      </span>
 
-      <ul>
+      <div className="flex flex-wrap items-center justify-center gap-2.5">
         {repos.slice(0, 3).map((repo) => (
-          <li key={repo.name} className="hair-t last:border-b last:border-white/[0.055]">
-            <button
-              type="button"
-              disabled={disabled}
-              onClick={() => onSelect(repo.url)}
-              className="group w-full text-left py-5 px-2 -mx-2 rounded flex flex-col sm:flex-row sm:items-baseline gap-2 sm:gap-6
-                         transition-colors duration-300 disabled:opacity-40 disabled:cursor-not-allowed
-                         focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary focus-visible:bg-white/[0.02]"
-            >
-              <span className="font-mono text-sm text-text sm:w-56 shrink-0 group-hover:text-primary transition-colors duration-300">
-                {repo.name}
-              </span>
-
-              <span className="text-[13px] text-text-muted flex-1 min-w-0">
-                {repo.description}
-              </span>
-
-              <span className="mono-detail sm:text-right shrink-0" style={{ fontSize: 10 }}>
-                {repo.tech_stack.slice(0, 3).join(' · ')}
-              </span>
-
-              <ArrowUpRight
-                className="hidden sm:block h-3.5 w-3.5 shrink-0 text-text-subtle
-                           group-hover:text-primary group-hover:-translate-y-0.5 group-hover:translate-x-0.5
-                           transition-all duration-300"
-                aria-hidden="true"
-              />
-            </button>
-          </li>
+          <button
+            key={repo.name}
+            type="button"
+            disabled={disabled}
+            onClick={() => onSelect(repo.url)}
+            title={repo.description}
+            className="luxury-glass-card rounded-full px-3.5 py-1.5 font-mono text-xs text-[#E4E4E7] hover:text-white
+                       disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+          >
+            {repo.name}
+          </button>
         ))}
-      </ul>
+      </div>
     </section>
   );
 };

@@ -54,6 +54,69 @@ interface FileDependencies {
 
 type PanelDataState = 'idle' | 'loading' | 'ready' | 'unavailable';
 
+interface StepCategory {
+  id: string;
+  title: string;
+  description: string;
+}
+
+const STEP_CATEGORIES: StepCategory[] = [
+  { id: 'entry', title: 'Entry Points', description: 'Application startup and bootstrap files.' },
+  { id: 'routes', title: 'Routes & Middleware', description: 'HTTP endpoints, controllers, and request guards.' },
+  { id: 'core', title: 'Core & Services', description: 'Business logic, engines, and orchestration.' },
+  { id: 'models', title: 'Models & Data', description: 'Database schemas, types, and repositories.' },
+  { id: 'supporting', title: 'Supporting Files', description: 'Configuration, helpers, and shared modules.' },
+  { id: 'tests', title: 'Tests & Fixtures', description: 'Automated tests and fixture data.' },
+];
+
+function classifyStepCategory(entry: ReadingOrderEntry): string {
+  const path = entry.file_path.toLowerCase();
+  const tier = (entry.tier || '').toLowerCase();
+
+  if (tier === 'entry_point' || /(^|\/)(app|index|server|main)\.(ts|tsx|js|jsx|py)$/.test(path)) {
+    return 'entry';
+  }
+  if (
+    path.includes('__tests__') ||
+    path.includes('/tests/') ||
+    path.includes('/fixtures/') ||
+    /\.(test|spec)\.(ts|tsx|js|jsx|py)$/.test(path)
+  ) {
+    return 'tests';
+  }
+  if (
+    path.includes('route') ||
+    path.includes('controller') ||
+    path.includes('middleware') ||
+    path.includes('router') ||
+    path.includes('handler') ||
+    path.includes('endpoint')
+  ) {
+    return 'routes';
+  }
+  if (
+    path.includes('model') ||
+    path.includes('schema') ||
+    path.includes('/db/') ||
+    path.includes('/types/') ||
+    path.includes('repository') ||
+    path.includes('entity')
+  ) {
+    return 'models';
+  }
+  if (
+    tier === 'core_module' ||
+    path.includes('service') ||
+    path.includes('engine') ||
+    path.includes('core') ||
+    path.includes('scoring') ||
+    path.includes('manager')
+  ) {
+    return 'core';
+  }
+  return 'supporting';
+}
+
 export interface TimelineProps {
   repoName: string;
   /** Sends a file-specific question to the Chat tab. */
@@ -88,6 +151,7 @@ export const ReadingOrderTimeline: React.FC<TimelineProps> = ({
   // Progress tracking state (persisted in localStorage per repository)
   const [completedFiles, setCompletedFiles] = useState<Record<string, boolean>>({});
   const [selectedFile, setSelectedFile] = useState<ReadingOrderEntry | null>(null);
+  const [expandedCategories, setExpandedCategories] = useState<Record<string, boolean>>({});
   const [announcement, setAnnouncement] = useState<string>('');
 
   // File Intelligence panel enrichment
@@ -412,16 +476,6 @@ export const ReadingOrderTimeline: React.FC<TimelineProps> = ({
           description="ARIA could not derive a reliable onboarding sequence from the available repository structure. Explore the file graph or ask ARIA for guidance."
           action={
             <div className="flex flex-wrap gap-2 justify-center mt-3">
-              {onViewInGraph && (
-                <button
-                  type="button"
-                  onClick={() => onViewInGraph('')}
-                  className="btn-ghost text-xs inline-flex items-center gap-1.5 font-sans font-semibold"
-                >
-                  <GitMerge className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Inspect File Graph</span>
-                </button>
-              )}
               {onAskAboutFile && (
                 <button
                   type="button"
@@ -446,90 +500,68 @@ export const ReadingOrderTimeline: React.FC<TimelineProps> = ({
         {announcement}
       </div>
 
-      {/* ── 1. READING PATH HEADER & ONBOARDING SUMMARY ──────────────────────── */}
-      <section aria-labelledby="reading-path-header-title" className="rounded-xl border border-white/[0.07] bg-surface-0/70 p-5 sm:p-6 backdrop-blur-sm shadow-xl">
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-4 border-b border-white/[0.06]">
+      {/* ── 1. COMPACT READING PATH HEADER ──────────────────────────────────── */}
+      <section aria-labelledby="reading-path-header-title" className="rounded-xl border border-white/[0.08] bg-[#0A0D14]/90 p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
           <div>
-            <div className="flex items-center gap-2">
-              <Compass className="h-4 w-4 text-primary" aria-hidden="true" />
-              <h2 id="reading-path-header-title" className="mono-label text-text font-semibold tracking-[0.16em] text-xs sm:text-sm">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <Compass className="h-4 w-4 text-[#818CF8]" aria-hidden="true" />
+              <h2 id="reading-path-header-title" className="mono-label text-[#F8FAFC] font-semibold tracking-[0.14em] text-xs sm:text-sm">
                 READING PATH
               </h2>
+              <span className="text-xs font-mono text-[#94A3B8]">
+                {totalFiles} files · ~{estimated_reading_time} min
+              </span>
             </div>
-            <p className="text-xs sm:text-sm text-text-muted font-sans mt-1 leading-relaxed">
-              A guided route through the most important parts of this repository.
+            <p className="text-xs text-[#94A3B8] font-sans mt-1">
+              Recommended order to read and understand this codebase.
             </p>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="mono-detail text-[11px] px-2.5 py-1 rounded-md bg-surface-1/60 border border-white/[0.06] text-text font-medium flex items-center gap-1.5">
-              <BookOpen className="h-3.5 w-3.5 text-primary" />
-              <span>{totalFiles} files</span>
-            </span>
-            <span className="mono-detail text-[11px] px-2.5 py-1 rounded-md bg-primary/10 border border-primary/25 text-primary font-medium flex items-center gap-1.5">
-              <Clock className="h-3.5 w-3.5" />
-              <span>~{estimated_reading_time} min</span>
-            </span>
-            <span className="mono-detail text-[10px] uppercase text-text-subtle px-2 py-1 rounded bg-white/[0.03] border border-white/[0.04]">
-              TOPOLOGY-RANKED
-            </span>
-          </div>
-        </div>
-
-        {/* Metrics Grid */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5 pt-4">
-          <div className="p-3 rounded-lg bg-surface-1/40 border border-white/[0.04] text-center">
-            <span className="mono-label block text-[9.5px] text-text-subtle uppercase mb-1 tracking-[0.16em]">READING STEPS</span>
-            <span className="font-sans text-2xl sm:text-3xl font-bold text-text tabular-nums tracking-tight">{totalFiles}</span>
-            <span className="text-[11px] text-text-muted block mt-0.5 font-sans">Ranked sequence</span>
-          </div>
-          <div className="p-3 rounded-lg bg-surface-1/40 border border-white/[0.04] text-center">
-            <span className="mono-label block text-[9.5px] text-text-subtle uppercase mb-1 tracking-[0.16em]">EST. TIME</span>
-            <span className="font-sans text-2xl sm:text-3xl font-bold text-text tabular-nums tracking-tight">{estimated_reading_time}m</span>
-            <span className="text-[11px] text-text-muted block mt-0.5 font-sans">Total reading</span>
-          </div>
-          <div className="p-3 rounded-lg bg-surface-1/40 border border-white/[0.04] text-center">
-            <span className="mono-label block text-[9.5px] text-text-subtle uppercase mb-1 tracking-[0.16em]">ENTRY POINTS</span>
-            <span className="font-sans text-2xl sm:text-3xl font-bold text-success tabular-nums tracking-tight">{entryPointsCount}</span>
-            <span className="text-[11px] text-text-muted block mt-0.5 font-sans">Starting roots</span>
-          </div>
-          <div className="p-3 rounded-lg bg-surface-1/40 border border-white/[0.04] text-center">
-            <span className="mono-label block text-[9.5px] text-text-subtle uppercase mb-1 tracking-[0.16em]">CORE MODULES</span>
-            <span className="font-sans text-2xl sm:text-3xl font-bold text-primary tabular-nums tracking-tight">{coreModulesCount}</span>
-            <span className="text-[11px] text-text-muted block mt-0.5 font-sans">High centrality</span>
-          </div>
-        </div>
-
-        {/* Onboarding Progress Bar */}
-        <div className="mt-5 pt-4 border-t border-white/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="mono-label text-[10px] text-text-muted uppercase tracking-[0.16em]">
-                ONBOARDING PROGRESS
+          {!isAllComplete && currentUnreadStep && (
+            <button
+              type="button"
+              onClick={() => handleSelectStep(currentUnreadStep, true)}
+              className="px-3.5 py-2 rounded-lg inline-flex items-center gap-2 bg-[#818CF8] hover:bg-[#A5B4FC] text-white text-xs font-mono font-semibold transition-colors shrink-0"
+            >
+              <span>{completedCount === 0 ? 'START HERE' : 'CONTINUE HERE'}</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          )}
+          {isAllComplete && (
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-mono font-bold text-[#34D399] bg-[#34D399]/10 border border-[#34D399]/30 px-2.5 py-1 rounded-md">
+                <CheckCircle className="h-3.5 w-3.5" />
+                <span>READING PATH COMPLETE</span>
               </span>
-              {isAllComplete && (
-                <span className="inline-flex items-center gap-1 text-[10px] font-mono font-bold text-success bg-success/10 border border-success/30 px-1.5 py-0.5 rounded">
-                  <Check className="h-3 w-3" />
-                  <span>COMPLETED</span>
-                </span>
+              {ordered_files.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => handleSelectStep(ordered_files[0], true)}
+                  className="px-2.5 py-1 rounded-md border border-white/[0.1] text-xs font-sans font-medium text-[#CBD5E1] hover:text-white hover:border-white/[0.2] transition-colors"
+                >
+                  Review Step 01
+                </button>
               )}
             </div>
-            <div className="flex items-center gap-3 text-xs font-sans">
-              <span className="text-text font-semibold">
-                {completedCount} of {totalFiles} Steps Read ({Math.round(progressPct)}%)
-              </span>
-              {completedCount > 0 && !isAllComplete && (
-                <span className="text-text-muted text-[11px]">
-                  · ~{remainingMinutes}m remaining
-                </span>
-              )}
-            </div>
+          )}
+        </div>
+
+        {/* Compact Progress Bar */}
+        <div className="pt-3 border-t border-white/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs font-sans">
+            <span className="text-[#F8FAFC] font-medium">
+              {completedCount} of {totalFiles} read ({Math.round(progressPct)}%)
+            </span>
+            {completedCount > 0 && !isAllComplete && (
+              <span className="text-[#94A3B8] text-[11px]">· ~{remainingMinutes}m left</span>
+            )}
           </div>
 
           <div className="flex items-center gap-3 flex-grow max-w-sm">
-            <div className="flex-grow bg-white/[0.06] h-2 rounded-full overflow-hidden relative" role="progressbar" aria-valuenow={Math.round(progressPct)} aria-valuemin={0} aria-valuemax={100}>
+            <div className="flex-grow bg-white/[0.06] h-1.5 rounded-full overflow-hidden" role="progressbar" aria-valuenow={Math.round(progressPct)} aria-valuemin={0} aria-valuemax={100}>
               <div
-                className="bg-primary h-full transition-all duration-300 rounded-full"
+                className="bg-[#818CF8] h-full transition-all duration-300 rounded-full"
                 style={{ width: `${progressPct}%` }}
                 aria-hidden="true"
               />
@@ -538,7 +570,7 @@ export const ReadingOrderTimeline: React.FC<TimelineProps> = ({
               <button
                 type="button"
                 onClick={handleResetProgress}
-                className="text-[10px] font-mono text-text-subtle hover:text-text hover:underline focus-visible:outline-none shrink-0"
+                className="text-[11px] font-mono text-[#94A3B8] hover:text-[#F8FAFC] hover:underline shrink-0"
                 title="Reset reading progress"
               >
                 Reset
@@ -548,215 +580,161 @@ export const ReadingOrderTimeline: React.FC<TimelineProps> = ({
         </div>
       </section>
 
-      {/* ── 2. DYNAMIC "START HERE" / "CONTINUE HERE" / "READING PATH COMPLETE" BANNER ── */}
-      {!isAllComplete && currentUnreadStep && (
-        <section aria-labelledby="dynamic-banner-heading" className="rounded-xl border border-primary/35 bg-primary/[0.03] p-5 sm:p-6 relative overflow-hidden backdrop-blur-sm shadow-lg">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="space-y-2 min-w-0 flex-1">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="inline-flex items-center gap-1 text-[10px] font-mono font-bold uppercase tracking-wider text-primary bg-primary/10 border border-primary/30 px-2 py-0.5 rounded">
-                  <DoorOpen className="h-3 w-3" />
-                  <span>
-                    {completedCount === 0 ? 'START HERE' : 'CONTINUE HERE'} · STEP {String(firstUnreadIndex + 1).padStart(2, '0')}
-                  </span>
-                </span>
-                <span className="mono-detail text-[10px] text-text-subtle uppercase">
-                  {currentUnreadStep.tier === 'entry_point'
-                    ? 'PRIMARY APPLICATION ENTRY POINT'
-                    : `${currentUnreadStep.tier.replace('_', ' ')} · ~${getFileReadingTime(currentUnreadStep.score)} MIN`}
-                </span>
-              </div>
-
-              <div className="flex items-baseline gap-2">
-                <h3 id="dynamic-banner-heading" className="font-mono text-sm sm:text-base font-bold text-text truncate">
-                  {currentUnreadStep.file_path}
-                </h3>
-              </div>
-
-              <p className="text-xs sm:text-sm text-text-muted font-sans leading-relaxed max-w-3xl">
-                {currentUnreadStep.reason || 'Recommended starting point based on repository structure.'}
-              </p>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => handleSelectStep(currentUnreadStep, true)}
-                className="px-4 py-2 rounded-lg inline-flex items-center gap-2 bg-primary hover:bg-primary-hover text-white text-xs font-sans font-semibold transition-all shadow-card focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
-              >
-                <span>{completedCount === 0 ? 'Start Reading' : 'Continue Reading'}</span>
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* Completion Banner (When all steps read) */}
-      {isAllComplete && (
-        <section aria-labelledby="completion-banner-heading" className="rounded-xl border border-success/35 bg-success/[0.04] p-5 sm:p-6 relative overflow-hidden backdrop-blur-sm shadow-xl">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="space-y-2 min-w-0 flex-1">
-              <div className="flex items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 text-[10px] font-mono font-bold uppercase tracking-wider text-success bg-success/15 border border-success/40 px-2 py-0.5 rounded">
-                  <CheckCircle className="h-3.5 w-3.5" />
-                  <span>READING PATH COMPLETE</span>
-                </span>
-                <span className="mono-detail text-[10px] text-text-subtle uppercase">
-                  {totalFiles} / {totalFiles} STEPS READ (100%)
-                </span>
-              </div>
-
-              <h3 id="completion-banner-heading" className="font-sans text-sm sm:text-base font-bold text-text">
-                All Recommended Reading Steps Completed
-              </h3>
-
-              <p className="text-xs sm:text-sm text-text-muted font-sans leading-relaxed max-w-3xl">
-                You have completed the recommended repository reading sequence. You are now ready to explore architecture relationships, trace call paths, or ask ARIA specific questions.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {ordered_files.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => handleSelectStep(ordered_files[0], true)}
-                  className="action-chip text-xs px-3.5 py-1.5 inline-flex items-center gap-1.5 font-sans font-semibold"
-                >
-                  <BookOpen className="h-3.5 w-3.5 text-text-subtle" />
-                  <span>Review Step 01</span>
-                </button>
-              )}
-              {onViewInGraph && (
-                <button
-                  type="button"
-                  onClick={() => onViewInGraph('')}
-                  className="action-chip text-xs px-3.5 py-1.5 inline-flex items-center gap-1.5 font-sans font-semibold"
-                >
-                  <GitMerge className="h-3.5 w-3.5 text-primary" />
-                  <span>Explore Architecture</span>
-                </button>
-              )}
-              {onAskAboutFile && (
-                <button
-                  type="button"
-                  onClick={() => onAskAboutFile('repository')}
-                  className="btn-primary text-xs px-3.5 py-1.5 inline-flex items-center gap-1.5 font-sans font-semibold"
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  <span>Ask ARIA</span>
-                </button>
-              )}
-            </div>
-          </div>
-        </section>
-      )}
-
       {/* ── 3. MAIN WORKSPACE: TIMELINE + FILE INTELLIGENCE DRAWER ───────────── */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* ── LEFT: Ordered Reading Sequence (Timeline) ── */}
+        {/* ── LEFT: Module Category Cards ── */}
         <div className={`${selectedFile ? 'lg:col-span-7' : 'lg:col-span-12'} space-y-4 transition-all duration-200`}>
           <div className="flex items-center justify-between pb-2 border-b border-white/[0.06]">
             <span className="mono-label text-[11px] text-text tracking-wider">
-              ORDERED READING SEQUENCE ({totalFiles})
+              MODULES BY CATEGORY ({totalFiles})
             </span>
             <span className="mono-detail text-[10px] text-text-subtle">
-              CLICK STEP TO INSPECT CONTEXT
+              CLICK ANY FILE TO INSPECT CONTEXT
             </span>
           </div>
 
-          <div className="space-y-3 relative pl-6 before:absolute before:left-[11px] before:top-3 before:bottom-3 before:w-[2px] before:bg-white/[0.07]">
-            {ordered_files.map((entry, idx) => {
-              const isCompleted = !!completedFiles[entry.file_path];
-              const isSelected = selectedFile?.file_path === entry.file_path;
-              const isCurrentUnread = currentUnreadStep?.file_path === entry.file_path;
-              const estMinutes = getFileReadingTime(entry.score);
-              const importance = getImportanceLevel(entry.score);
+          {(() => {
+            const grouped = new Map<string, Array<{ entry: ReadingOrderEntry; idx: number }>>();
+            ordered_files.map((entry, idx) => {
+              const catId = classifyStepCategory(entry);
+              const list = grouped.get(catId) || [];
+              list.push({ entry, idx });
+              grouped.set(catId, list);
+              return null;
+            });
 
-              return (
-                <div key={entry.file_path} className="relative space-y-2 group">
-                  {/* Timeline node circle indicator */}
-                  <button
-                    type="button"
-                    aria-label={isCompleted ? `Mark step ${idx + 1} incomplete` : `Mark step ${idx + 1} complete`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleToggleComplete(entry.file_path);
-                    }}
-                    className={`absolute -left-[24px] top-4 h-5 w-5 rounded-full border-2 bg-canvas transition-all z-10 flex items-center justify-center cursor-pointer focus-visible:outline-none ${
-                      isCompleted
-                        ? 'border-success bg-success/20 text-success'
-                        : isCurrentUnread
-                          ? 'border-primary bg-primary/20 text-primary ring-2 ring-primary/40'
-                          : 'border-white/[0.2] hover:border-primary text-text-subtle'
-                    }`}
-                  >
-                    {isCompleted ? (
-                      <Check className="h-3 w-3 stroke-[3]" />
-                    ) : isCurrentUnread ? (
-                      <ArrowRight className="h-2.5 w-2.5 stroke-[3]" />
-                    ) : null}
-                  </button>
+            const activeCategories = STEP_CATEGORIES.filter((cat) => (grouped.get(cat.id)?.length || 0) > 0);
 
-                  {/* Step Item Card */}
-                  <div
-                    onClick={() => handleSelectStep(entry, true)}
-                    className={`p-3.5 sm:p-4 rounded-xl border transition-all duration-150 cursor-pointer flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3.5 ${
-                      isSelected
-                        ? 'border-[rgba(124,134,232,0.42)] bg-[rgba(107,116,217,0.10)] border-l-2 border-l-[#6B74D9] shadow-[0_0_14px_rgba(107,116,217,0.10)] translate-x-0.5'
-                        : isCompleted
-                          ? 'border-white/[0.055] bg-[rgba(14,14,18,0.72)] opacity-80 hover:opacity-100 hover:border-white/[0.1]'
-                          : isCurrentUnread
-                            ? 'border-[rgba(124,134,232,0.42)] bg-[rgba(107,116,217,0.10)] border-l-2 border-l-[#6B74D9]'
-                            : 'border-white/[0.055] bg-[rgba(14,14,18,0.65)] hover:border-white/[0.12] hover:bg-white/[0.02]'
-                    }`}
-                  >
-                    <div className="space-y-1.5 min-w-0 flex-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className={`font-mono text-xs font-bold ${
-                          isSelected ? 'text-[#6B74D9]' : isCompleted ? 'text-[#34D399]' : isCurrentUnread ? 'text-[#6B74D9]' : 'text-[#71717A]'
-                        }`}>
-                          {isCompleted ? '✓' : String(idx + 1).padStart(2, '0')}
-                        </span>
-                        <span className={`text-xs font-mono font-semibold truncate max-w-md ${
-                          isSelected ? 'text-white' : isCompleted ? 'text-[#A1A1AA]' : 'text-[#F4F4F5]'
-                        }`} title={entry.file_path}>
-                          {entry.file_path}
-                        </span>
-                        <span className="text-[9px] font-mono px-1.5 py-0.5 rounded border border-white/[0.08] bg-white/[0.03] text-[#A1A1AA] uppercase font-medium">
-                          {entry.tier.replace('_', ' ')}
-                        </span>
-                        <span className={`text-[8.5px] font-mono px-1.5 py-0.5 rounded border uppercase font-medium ${importance.color}`}>
-                          {importance.label}
-                        </span>
+            return (
+              <div className={`grid grid-cols-1 ${selectedFile ? 'md:grid-cols-1' : 'md:grid-cols-2'} gap-4`}>
+                {activeCategories.map((cat) => {
+                  const items = grouped.get(cat.id) || [];
+                  const readInCat = items.filter(({ entry }) => !!completedFiles[entry.file_path]).length;
+                  const totalCatMinutes = items.reduce((sum, { entry }) => sum + getFileReadingTime(entry.score), 0);
+                  const isExpanded = !!expandedCategories[cat.id];
+                  const visibleLimit = 6;
+                  const visibleItems = isExpanded ? items : items.slice(0, visibleLimit);
+                  const hiddenCount = items.length - visibleLimit;
+
+                  return (
+                    <div
+                      key={cat.id}
+                      className="rounded-xl border border-slate-700/60 bg-surface-0/70 backdrop-blur-sm overflow-hidden flex flex-col"
+                    >
+                      {/* Category Card Header */}
+                      <div className="px-4 py-3.5 border-b border-slate-700/50 bg-white/[0.02] flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <h3 className="text-sm font-sans font-semibold text-text">
+                            {cat.title}
+                          </h3>
+                          <p className="text-xs font-sans text-text-subtle mt-0.5">
+                            {cat.description}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0 font-mono text-[11px]">
+                          <span className="px-2 py-0.5 rounded bg-surface-1 border border-white/[0.06] text-text-muted">
+                            {readInCat}/{items.length}
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-surface-1 border border-white/[0.06] text-text-subtle flex items-center gap-1">
+                            <Clock className="h-3 w-3" />
+                            ~{totalCatMinutes}m
+                          </span>
+                        </div>
                       </div>
 
-                      <p className={`text-xs font-sans leading-relaxed line-clamp-2 ${
-                        isCompleted ? 'text-text-subtle' : 'text-text-muted'
-                      }`}>
-                        {entry.reason}
-                      </p>
-                    </div>
+                      {/* Related Files inside Category Card */}
+                      <div className="divide-y divide-slate-700/40">
+                        {visibleItems.map(({ entry, idx }) => {
+                          const isCompleted = !!completedFiles[entry.file_path];
+                          const isSelected = selectedFile?.file_path === entry.file_path;
+                          const isCurrentUnread = currentUnreadStep?.file_path === entry.file_path;
+                          const estMinutes = getFileReadingTime(entry.score);
 
-                    <div className="flex items-center gap-3 shrink-0 self-end sm:self-center font-mono text-[11px]">
-                      <div className="flex items-center gap-1 text-text-subtle px-2 py-0.5 rounded bg-surface-1/60 border border-white/[0.04]">
-                        <Clock className="h-3 w-3" />
-                        <span>~{estMinutes}m</span>
+                          return (
+                            <div
+                              key={entry.file_path}
+                              onClick={() => handleSelectStep(entry, true)}
+                              className={`px-4 py-3 flex items-center justify-between gap-3 cursor-pointer transition-colors group ${
+                                isSelected
+                                  ? 'bg-[rgba(107,116,217,0.12)] border-l-2 border-l-[#6B74D9]'
+                                  : isCurrentUnread
+                                    ? 'bg-[rgba(107,116,217,0.06)] hover:bg-[rgba(107,116,217,0.10)]'
+                                    : 'hover:bg-white/[0.03]'
+                              }`}
+                            >
+                              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                                <button
+                                  type="button"
+                                  aria-label={isCompleted ? `Mark step ${idx + 1} incomplete` : `Mark step ${idx + 1} complete`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleToggleComplete(entry.file_path);
+                                  }}
+                                  className={`mt-0.5 h-4 w-4 rounded-full border shrink-0 flex items-center justify-center transition-colors cursor-pointer ${
+                                    isCompleted
+                                      ? 'border-success bg-success/20 text-success'
+                                      : isCurrentUnread
+                                        ? 'border-primary bg-primary/20 text-primary'
+                                        : 'border-white/[0.2] hover:border-primary text-text-subtle'
+                                  }`}
+                                >
+                                  {isCompleted ? (
+                                    <Check className="h-2.5 w-2.5 stroke-[3]" />
+                                  ) : isCurrentUnread ? (
+                                    <ArrowRight className="h-2.5 w-2.5 stroke-[3]" />
+                                  ) : null}
+                                </button>
+
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-2">
+                                    <span className={`font-mono text-[11px] font-semibold shrink-0 ${
+                                      isSelected ? 'text-[#6B74D9]' : isCompleted ? 'text-[#34D399]' : 'text-text-subtle'
+                                    }`}>
+                                      {String(idx + 1).padStart(2, '0')}
+                                    </span>
+                                    <span
+                                      className={`text-xs font-mono truncate ${
+                                        isSelected ? 'text-white font-semibold' : isCompleted ? 'text-text-subtle' : 'text-text'
+                                      }`}
+                                      title={entry.file_path}
+                                    >
+                                      {entry.file_path}
+                                    </span>
+                                  </div>
+                                  <p className="text-[11px] font-sans leading-relaxed text-text-subtle truncate mt-0.5">
+                                    {entry.reason}
+                                  </p>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-2 shrink-0 font-mono text-[11px] text-text-subtle">
+                                <span>~{estMinutes}m</span>
+                                <ChevronRight className={`h-3.5 w-3.5 transition-transform ${
+                                  isSelected ? 'text-primary translate-x-0.5' : 'group-hover:text-text'
+                                }`} />
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
-                      <ChevronRight className={`h-4 w-4 transition-transform ${isSelected ? 'text-primary translate-x-0.5' : 'text-text-subtle group-hover:text-text'}`} />
-                    </div>
-                  </div>
 
-                  {/* Connecting line between steps (Subtle hairline, no text clutter) */}
-                  {idx < totalFiles - 1 && (
-                    <div className="h-2 pl-4 flex items-center" aria-hidden="true">
-                      <div className="h-full w-px bg-white/[0.06] ml-[-13px]" />
+                      {hiddenCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedCategories((prev) => ({ ...prev, [cat.id]: !isExpanded }))
+                          }
+                          className="w-full py-2.5 px-4 text-xs font-sans font-medium text-primary hover:text-text hover:bg-white/[0.03] border-t border-white/[0.06] transition-colors cursor-pointer text-center"
+                        >
+                          {isExpanded ? 'Show fewer' : `Show all ${items.length} files (+${hiddenCount} more)`}
+                        </button>
+                      )}
                     </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
 
           {/* ── 4. WHY THIS ORDER? (Algorithmic explanation) ───────────────── */}
           <div className="p-4 sm:p-5 rounded-xl border border-white/[0.06] bg-surface-0/40 backdrop-blur-sm space-y-2 mt-6">
@@ -981,34 +959,6 @@ export const ReadingOrderTimeline: React.FC<TimelineProps> = ({
                   <span className="flex items-center gap-2">
                     <Sparkles className="h-3.5 w-3.5 text-primary" />
                     <span>Ask ARIA About File</span>
-                  </span>
-                  <ArrowRight className="h-3.5 w-3.5 text-text-subtle group-hover:text-primary transition-colors" />
-                </button>
-              )}
-
-              {onViewInGraph && (
-                <button
-                  type="button"
-                  onClick={() => onViewInGraph(selectedFile.file_path)}
-                  className="w-full flex items-center justify-between p-2.5 rounded-lg bg-surface-1/60 border border-white/[0.08] hover:border-primary/50 text-xs font-sans font-medium text-text transition-colors group focus-visible:outline-none"
-                >
-                  <span className="flex items-center gap-2">
-                    <GitMerge className="h-3.5 w-3.5 text-primary" />
-                    <span>Inspect in File Graph</span>
-                  </span>
-                  <ArrowRight className="h-3.5 w-3.5 text-text-subtle group-hover:text-primary transition-colors" />
-                </button>
-              )}
-
-              {onViewInCallGraph && (
-                <button
-                  type="button"
-                  onClick={() => onViewInCallGraph(selectedFile.file_path)}
-                  className="w-full flex items-center justify-between p-2.5 rounded-lg bg-surface-1/60 border border-white/[0.08] hover:border-primary/50 text-xs font-sans font-medium text-text transition-colors group focus-visible:outline-none"
-                >
-                  <span className="flex items-center gap-2">
-                    <Workflow className="h-3.5 w-3.5 text-primary" />
-                    <span>Trace in Call Graph</span>
                   </span>
                   <ArrowRight className="h-3.5 w-3.5 text-text-subtle group-hover:text-primary transition-colors" />
                 </button>

@@ -71,14 +71,15 @@ class Settings(BaseSettings):
         3, alias="LLM_CIRCUIT_BREAKER_FAILURE_THRESHOLD"
     )
 
-    embedding_model: str = Field("BAAI/bge-small-en-v1.5", alias="EMBEDDING_MODEL")
+    embedding_model: str = Field("BAAI/bge-base-en-v1.5", alias="EMBEDDING_MODEL")
     embedding_backend: str = Field("onnx", alias="EMBEDDING_BACKEND")
     embedding_onnx_quantization: str = Field(
         "int8", alias="EMBEDDING_ONNX_QUANTIZATION"
     )
     embedding_onnx_threads: Optional[int] = Field(None, alias="EMBEDDING_ONNX_THREADS")
     embedding_batch_size: int = Field(64, alias="EMBEDDING_BATCH_SIZE")
-    embedding_encode_batch_size: int = Field(64, alias="EMBEDDING_ENCODE_BATCH_SIZE")
+    embedding_encode_batch_size: int = Field(16, alias="EMBEDDING_ENCODE_BATCH_SIZE")
+    embedding_max_length: int = Field(384, alias="EMBEDDING_MAX_LENGTH")
     embedding_cache_size: int = Field(50000, alias="EMBEDDING_CACHE_SIZE")
 
     # DB & Cache Config

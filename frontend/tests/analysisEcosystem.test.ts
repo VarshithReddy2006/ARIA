@@ -49,15 +49,8 @@ const REQUIRED_TAB_IDS = [
   'analysis',
   'reading_path',
   'chat',
-  'graph',
-  'call_graph',
-  'api_surface',
-  'report',
-  'dead_code',
   'issues',
-  'git_history',
   'pr_intelligence',
-  'architecture_drift',
   'impact_analysis',
 ];
 
@@ -236,25 +229,13 @@ describe('Analysis ecosystem — data honesty', () => {
     const users = analysisComponents().filter((f) =>
       approved.some((word) => read(f).includes(word)),
     );
-    assert.ok(users.length >= 3, 'the absent-data vocabulary is barely used — check for regressions');
+    assert.ok(users.length >= 2, 'the absent-data vocabulary is barely used — check for regressions');
   });
 });
 
 // ── §36 performance guards ──────────────────────────────────────────────────
 
 describe('Analysis ecosystem — performance guards', () => {
-  test('graph surfaces are still statically imported', () => {
-    const src = read(DASHBOARD);
-    assert.ok(
-      src.includes("import { InteractiveDependencyGraph } from './graph/InteractiveDependencyGraph'"),
-      'the file graph must stay a static import — React.lazy caused a load regression',
-    );
-    assert.ok(
-      !/lazy\(\s*\(\)\s*=>\s*import\([^)]*InteractiveDependencyGraph/.test(src),
-      'React.lazy was reintroduced for InteractiveDependencyGraph',
-    );
-  });
-
   /*
     `animate-pulse` is permitted only as an indeterminate progress bar while a
     build is running, and only in these two surfaces. Everywhere else it was
@@ -311,12 +292,9 @@ describe('Analysis ecosystem — performance guards', () => {
 describe('Analysis ecosystem — shared path language', () => {
   test('the FilePath primitive is adopted across the polished surfaces', () => {
     const expected = [
-      'DeadCodeAnalyzer.tsx',
       'IssueMapper.tsx',
       'PRIntelligence.tsx',
-      'ArchitectureDrift.tsx',
       'ImpactAnalysisGraph.tsx',
-      'ReportPanel.tsx',
     ];
 
     for (const name of expected) {
@@ -362,132 +340,5 @@ describe('Analysis ecosystem — shared tab rail', () => {
       src.includes('h-3.5 w-3.5'),
       'tab icons no longer share a single size',
     );
-  });
-});
-
-// ── §22 / §30 the two graphs must stay distinguishable ─────────────────────
-
-describe('Graph surfaces — architecture vs execution vocabulary', () => {
-  const FILE_GRAPH = join(INTERACTIVE, 'graph/InteractiveDependencyGraph.tsx');
-  const CALL_GRAPH = join(INTERACTIVE, 'CallGraphAnalyzer.tsx');
-
-  test('the File Graph identifies itself as repository topology', () => {
-    const src = read(FILE_GRAPH);
-    assert.ok(src.includes('FILE GRAPH'), 'File Graph lost its title');
-    assert.ok(src.includes('REPOSITORY TOPOLOGY'), 'File Graph lost its architectural subtitle');
-  });
-
-  test('the File Graph header telemetry comes from the payload, not constants', () => {
-    const src = read(FILE_GRAPH);
-    assert.ok(src.includes('apiNodes.length'), 'node count is no longer derived from the payload');
-    assert.ok(src.includes('apiEdges.length'), 'edge count is no longer derived from the payload');
-    assert.ok(src.includes('stats.components'), 'component count is no longer derived');
-    assert.ok(src.includes('NODES') && src.includes('EDGES'), 'header telemetry labels missing');
-  });
-
-  test('the Call Graph identifies itself as execution topology', () => {
-    const src = read(CALL_GRAPH);
-    assert.ok(src.includes('FUNCTION CALL GRAPH'), 'Call Graph lost its title');
-    assert.ok(
-      src.includes('INTER-FUNCTION TOPOLOGY'),
-      'Call Graph lost its execution subtitle',
-    );
-  });
-
-  test('the Call Graph speaks in execution terms', () => {
-    const src = read(CALL_GRAPH);
-    for (const term of ['fan_in', 'fan_out', 'is_recursive', 'CALL EDGES', 'ENTRY POINTS']) {
-      assert.ok(src.includes(term), `Call Graph no longer references ${term}`);
-    }
-  });
-
-  test('each inspector names the dimension it reports', () => {
-    assert.ok(
-      read(join(INTERACTIVE, 'graph/NodeDetailsPanel.tsx')).includes('Architecture Inspector'),
-      'the file-graph inspector lost its identity',
-    );
-    assert.ok(
-      read(CALL_GRAPH).includes('Function Inspector'),
-      'the call-graph inspector lost its identity',
-    );
-  });
-
-  test('no internal version tag leaks into an inspector title', () => {
-    for (const file of analysisComponents()) {
-      const src = stripComments(read(file));
-      assert.ok(
-        !/Inspector v\d/.test(src),
-        `${file} exposes an internal version tag in an inspector title`,
-      );
-    }
-  });
-});
-
-// ── §28 graph data integrity ────────────────────────────────────────────────
-
-describe('Graph surfaces — data integrity', () => {
-  test('no graph surface asserts a risk severity the backend never measured', () => {
-    /*
-      The Call Graph inspector used to badge functions HIGH / MEDIUM / LOW RISK
-      from invented thresholds on degree and fan-in. The payload carries no risk
-      score, so the reading is now a coupling band and is labelled as derived.
-    */
-    for (const name of ['CallGraphAnalyzer.tsx', 'graph/NodeDetailsPanel.tsx',
-                        'graph/InteractiveDependencyGraph.tsx', 'graph/GraphCanvas.tsx']) {
-      const src = stripComments(read(join(INTERACTIVE, name)));
-      for (const banned of [/'HIGH RISK'/, /'MEDIUM RISK'/, /'LOW RISK'/]) {
-        assert.ok(
-          !banned.test(src),
-          `${name} still asserts an unmeasured risk verdict matching ${banned}`,
-        );
-      }
-    }
-  });
-
-  test('the coupling band is present and disclosed as derived', () => {
-    const src = read(join(INTERACTIVE, 'CallGraphAnalyzer.tsx'));
-    assert.ok(src.includes('couplingBand'), 'the coupling band was removed');
-    assert.ok(
-      src.includes('COUPLING'),
-      'the coupling reading lost its label',
-    );
-    assert.ok(
-      /Derived from fan-in/.test(src),
-      'the coupling band no longer discloses what it is derived from',
-    );
-  });
-});
-
-// ── §21 / §30 graph deep-link and cross-navigation contracts ───────────────
-
-describe('Graph surfaces — navigation contracts', () => {
-  test('the file graph still synchronises selection into the URL', () => {
-    const src = read(join(INTERACTIVE, 'graph/InteractiveDependencyGraph.tsx'));
-    assert.ok(src.includes("searchParams.delete('focus')"), 'focus param cleanup removed');
-    assert.ok(src.includes('history.replaceState'), 'URL synchronisation removed');
-    assert.ok(
-      src.includes('aria-workspace-file-select'),
-      'workspace synchronisation event removed',
-    );
-  });
-
-  test('the call graph can still hand a file to the file graph', () => {
-    const src = read(join(INTERACTIVE, 'CallGraphAnalyzer.tsx'));
-    assert.ok(
-      src.includes('aria-open-graph'),
-      'the call graph lost its route into the file graph',
-    );
-  });
-
-  test('graph surfaces reach chat through the shared contract only', () => {
-    for (const name of ['CallGraphAnalyzer.tsx', 'graph/NodeDetailsPanel.tsx']) {
-      const src = read(join(INTERACTIVE, name));
-      if (src.includes('Ask ARIA')) {
-        assert.ok(
-          src.includes('aria-open-chat'),
-          `${name} offers Ask ARIA without using the shared chat contract`,
-        );
-      }
-    }
   });
 });

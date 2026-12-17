@@ -110,22 +110,6 @@ class TestEmptyRepositoryDashboard:
             ia_svc.analyze_change("nonexistent/repo-999", "Refactor models")
         assert "Please analyze the repository first" in str(excinfo.value)
 
-    def test_graph_full_endpoint_zero_nodes_returns_200(self):
-        """GET /api/v1/graph/{owner}/{repo}/full returns HTTP 200 with empty nodes on zero-node graph."""
-        repo_name = "octocat/hello-zero"
-        graph_svc = GraphService()
-        empty_graph = nx.DiGraph()
-        graph_svc.save_graph(empty_graph, repo_name)
-
-        client = TestClient(app)
-        res = client.get("/api/v1/graph/octocat/hello-zero/full")
-        assert res.status_code == 200
-        data = res.json()
-        assert "nodes" in data
-        assert len(data["nodes"]) == 0
-        assert "edges" in data
-        assert len(data["edges"]) == 0
-
     def test_architecture_graph_endpoint_zero_nodes_returns_200(self):
         """GET /api/v1/architecture/{owner}/{repo}/graph returns HTTP 200 on zero-node graph."""
         repo_name = "octocat/hello-arch-zero"
@@ -139,13 +123,6 @@ class TestEmptyRepositoryDashboard:
         data = res.json()
         assert "nodes" in data
         assert len(data["nodes"]) == 0
-
-    def test_graph_full_endpoint_missing_graph_returns_404(self):
-        """GET /api/v1/graph/{owner}/{repo}/full returns 404 when repository was never analyzed."""
-        client = TestClient(app)
-        res = client.get("/api/v1/graph/nonexistent-owner/unindexed-repo/full")
-        assert res.status_code == 404
-        assert "Please analyze the repository first" in res.json()["detail"]
 
     def test_reading_order_endpoint_zero_node_returns_200(self):
         """POST /api/v1/reading-order returns HTTP 200 for zero-node analyzed repo."""

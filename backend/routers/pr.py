@@ -1,10 +1,9 @@
-"""PR router — Pull Request Intelligence, Architecture Drift, Dead Code (PH2-003/004/005).
+"""PR router — Pull Request Intelligence & Architecture Drift (PH2-003/004).
 
 Endpoints:
   POST /api/pr/analyze
   GET  /api/pr/health
   POST /api/architecture/drift
-  POST /api/dead-code/analyze
 
 Note on service resolution
 --------------------------
@@ -25,7 +24,7 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException
 
 from backend.dependencies import ANALYSIS_STORE
-from models import PRAnalyzeRequest, PRDriftRequest, DeadCodeRequest
+from models import PRAnalyzeRequest, PRDriftRequest
 from services.github_service import GitHubConfig
 
 logger = logging.getLogger(__name__)
@@ -82,7 +81,9 @@ async def get_pr_health(
     """Fast diagnostics endpoint for PR Intelligence."""
     import backend.api as _api  # late import — test patches backend.api.<name>
 
-    token = GitHubConfig.load_token()
+    from backend.byok_context import resolve_github_token
+
+    token = resolve_github_token(GitHubConfig.load_token())
     github_token_exists = bool(token)
 
     rate_info: dict = {"limit": 0, "remaining": 0, "reset": 0}
@@ -179,29 +180,51 @@ async def analyze_architecture_drift(request: PRDriftRequest):
         )
 
 
-@router.post("/dead-code/analyze")
-async def analyze_dead_code(request: DeadCodeRequest):
-    """Analyze a repository for dead code, orphan modules, and dead dependency chains."""
-    owner = request.owner
-    repo = request.repo
-    repo_name = f"{owner}/{repo}"
-    try:
-        import backend.api as _api  # late import — test patches backend.api.<name>
+@router.get("/pr/open")
+async def list_open_pulls(owner: str = "", repo: str = "", limit: int = 8):
+    """Fetch open GitHub pull requests for the active repository."""
+    if not owner or not repo or owner.lower() == "local":
+        return {"pulls": [], "source": "local"}
 
-        result = await asyncio.to_thread(
-            _api.dead_code_service.analyze_dead_code, owner, repo
+    safe_limit = max(1, min(limit, 20))
+
+    from backend.byok_context import resolve_github_token
+
+    gh_token = resolve_github_token(os.environ.get("GITHUB_TOKEN", ""))
+
+    def _fetch():
+        import requests
+
+        headers = {"Accept": "application/vnd.github.v3+json"}
+        if gh_token:
+            headers["Authorization"] = f"token {gh_token}"
+        resp = requests.get(
+            f"https://api.github.com/repos/{owner}/{repo}/pulls",
+            params={"state": "open", "per_page": safe_limit},
+            headers=headers,
+            timeout=6,
         )
-        return result
-    except ValueError as val_err:
-        logger.warning(
-            "Dead code analysis lookup failed for %s: %s", repo_name, val_err
-        )
-        raise HTTPException(status_code=404, detail=str(val_err))
+        if resp.status_code != 200:
+            return {"pulls": [], "error": f"GitHub returned {resp.status_code}"}
+        items = resp.json()
+        if not isinstance(items, list):
+            return {"pulls": []}
+        return {
+            "pulls": [
+                {
+                    "number": item.get("number"),
+                    "title": item.get("title") or "",
+                    "html_url": item.get("html_url") or "",
+                    "user": (item.get("user") or {}).get("login") or "",
+                    "head_ref": (item.get("head") or {}).get("ref") or "",
+                    "base_ref": (item.get("base") or {}).get("ref") or "",
+                }
+                for item in items[:safe_limit]
+            ]
+        }
+
+    try:
+        return await asyncio.to_thread(_fetch)
     except Exception as exc:
-        logger.error(
-            "Dead code analysis failed for %s: %s", repo_name, exc, exc_info=True
-        )
-        raise HTTPException(
-            status_code=502,
-            detail=f"Dead code analysis pipeline failed: {str(exc)}",
-        )
+        logger.warning("Failed to list open PRs for %s/%s: %s", owner, repo, exc)
+        return {"pulls": [], "error": str(exc)}

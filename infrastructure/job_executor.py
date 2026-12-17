@@ -69,6 +69,8 @@ class JobExecutor(abc.ABC):
         branch: str = "main",
         force_rebuild: bool = False,
         request_id: Optional[str] = None,
+        local_path: Optional[str] = None,
+        repo_name_override: Optional[str] = None,
     ) -> bool:
         """Spawn background analysis execution. Returns True if successfully dispatched."""
         pass
@@ -164,6 +166,8 @@ class LocalJobExecutor(JobExecutor):
         branch: str = "main",
         force_rebuild: bool = False,
         request_id: Optional[str] = None,
+        local_path: Optional[str] = None,
+        repo_name_override: Optional[str] = None,
     ) -> bool:
         from backend.routers.repositories import (
             execute_repository_analysis,
@@ -174,7 +178,11 @@ class LocalJobExecutor(JobExecutor):
         from core.config import settings
         from core.repository_target import get_analysis_target_key
 
-        target_key = get_analysis_target_key(repo_url, branch)
+        target_key = (
+            f"local:{repo_name_override or os.path.basename(os.path.normpath(local_path))}@{branch}"
+            if local_path
+            else get_analysis_target_key(repo_url, branch)
+        )
         max_w = (
             self._custom_max_workers
             or getattr(self.__class__, "_max_workers_count", None)
@@ -231,6 +239,8 @@ class LocalJobExecutor(JobExecutor):
                     progress_callback=_progress,
                     request_id=request_id or job_id,
                     job_id=job_id,
+                    local_path=local_path,
+                    repo_name_override=repo_name_override,
                 )
                 curr = get_job_state(job_id) or initial_state
                 final_status = (

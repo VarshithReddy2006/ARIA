@@ -16,7 +16,15 @@ from fastapi.responses import JSONResponse
 
 from core.observability.context import get_current_request_id
 from core.observability.redaction import sanitize_sensitive_data
-from ria.interfaces.rest.exceptions import RESTAPIException
+
+
+class RESTAPIException(Exception):
+    """Standardized REST API exception carrying HTTP status code and message."""
+
+    def __init__(self, message: str = "API error", status_code: int = 400):
+        super().__init__(message)
+        self.message = message
+        self.status_code = status_code
 
 logger = logging.getLogger(__name__)
 

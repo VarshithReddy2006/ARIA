@@ -1,4 +1,4 @@
-/**
+﻿/**
  * PRIntelligence — ARIA PR Risk & Change Safety Console
  *
  * Answers the core engineering question:
@@ -28,6 +28,7 @@ import {
   GitCommit,
   GitPullRequest,
   HelpCircle,
+  History,
   Layers,
   ListChecks,
   Loader2,
@@ -43,15 +44,16 @@ import {
   X,
 } from 'lucide-react';
 import { usePrerequisites } from './pr/usePrerequisites';
+import { DriftPanel, type PRDriftResult } from './pr/DriftPanel';
 
 // ── Master Dark Glass Design Tokens ───────────────────────────────────────────
 const T = {
   canvas: '#050608',
-  surface: '#0A0D14',
-  elevated: '#0D1220',
+  surface: '#06070B',
+  elevated: '#080A0F',
   strongElevated: '#131A2E',
   glassCard: 'rgba(13, 18, 32, 0.90)',
-  inputBg: '#07090E',
+  inputBg: '#06070B',
   inputBorder: 'rgba(255, 255, 255, 0.10)',
   hairline: 'rgba(255, 255, 255, 0.08)',
   hairlineStrong: 'rgba(255, 255, 255, 0.14)',
@@ -59,7 +61,7 @@ const T = {
   textSecondary: '#CBD5E1',
   textMuted: '#94A3B8',
   textSubtle: '#64748B',
-  accent: '#818CF8',
+  accent: '#737DFF',
   accentHover: '#A5B4FC',
   accentPressed: '#6366F1',
   rowNormal: '#0A0D14',
@@ -207,6 +209,17 @@ export const PRIntelligence: React.FC<PRIntelligenceProps> = ({ repoName }) => {
   const [errorMsg, setErrorMsg] = useState('');
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
+  const [openPulls, setOpenPulls] = useState<Array<{ number: number; title: string; html_url: string; user: string; head_ref: string; base_ref: string }>>([]);
+  const [loadingOpenPulls, setLoadingOpenPulls] = useState(false);
+  const [prHistory, setPrHistory] = useState<Array<{ id: string; title: string; prNumber: number; savedAt: string; result: PRAnalysisResult; drift: PRDriftResult | null }>>([]);
+  const [showHistory, setShowHistory] = useState(false);
+
+  // Unified PR Review Sub-View + Architecture Drift States
+  const [activeSubView, setActiveSubView] = useState<'risk' | 'drift'>('risk');
+  const [driftResult, setDriftResult] = useState<PRDriftResult | null>(null);
+  const [driftLoading, setDriftLoading] = useState(false);
+  const [driftError, setDriftError] = useState<string | null>(null);
+  const lastPayloadRef = useRef<Record<string, any> | null>(null);
 
   // Progressive Disclosure & Search for Affected Files
   const [filesLimit, setFilesLimit] = useState(8);
@@ -221,6 +234,8 @@ export const PRIntelligence: React.FC<PRIntelligenceProps> = ({ repoName }) => {
     if (nextRepo !== activeRepo) {
       setActiveRepo(nextRepo);
       setAnalysisResult(null);
+      setDriftResult(null);
+      setDriftError(null);
       setSelectedFile(null);
       setErrorMsg('');
       setIsCommandExpanded(true);
@@ -228,6 +243,49 @@ export const PRIntelligence: React.FC<PRIntelligenceProps> = ({ repoName }) => {
       setFileSearch('');
     }
   }, [repoName]);
+
+  // Load open GitHub PRs & saved PR history for activeRepo
+  useEffect(() => {
+    if (!activeRepo || typeof window === 'undefined') {
+      setOpenPulls([]);
+      setPrHistory([]);
+      return;
+    }
+
+    const histKey = `aria-pr-history:${activeRepo.trim().toLowerCase()}`;
+    try {
+      const raw = localStorage.getItem(histKey);
+      setPrHistory(raw ? JSON.parse(raw) : []);
+    } catch {
+      setPrHistory([]);
+    }
+
+    const [owner, repo] = activeRepo.split('/');
+    if (!owner || !repo || owner.toLowerCase() === 'local') {
+      setOpenPulls([]);
+      return;
+    }
+
+    let cancelled = false;
+    setLoadingOpenPulls(true);
+    fetch(apiUrl(`/api/v1/pr/open?owner=${encodeURIComponent(owner)}&repo=${encodeURIComponent(repo)}&limit=6`))
+      .then((res) => (res.ok ? res.json() : { pulls: [] }))
+      .then((data) => {
+        if (!cancelled && Array.isArray(data?.pulls)) {
+          setOpenPulls(data.pulls);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setOpenPulls([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingOpenPulls(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRepo]);
 
   // Global repository events
   useEffect(() => {
@@ -327,6 +385,9 @@ export const PRIntelligence: React.FC<PRIntelligenceProps> = ({ repoName }) => {
     setCurrentStageIdx(0);
     setErrorMsg('');
     setAnalysisResult(null);
+    setDriftResult(null);
+    setDriftError(null);
+    setDriftLoading(true);
     setSelectedFile(null);
 
     const payload: any = {};
@@ -334,6 +395,7 @@ export const PRIntelligence: React.FC<PRIntelligenceProps> = ({ repoName }) => {
       if (!urlToSubmit.trim()) {
         setErrorMsg('Please enter a GitHub Pull Request URL.');
         setIsLoading(false);
+        setDriftLoading(false);
         return;
       }
       payload.pr_url = urlToSubmit.trim();
@@ -341,6 +403,7 @@ export const PRIntelligence: React.FC<PRIntelligenceProps> = ({ repoName }) => {
       if (!ownerInput.trim() || !repoInput.trim() || !prNumberInput.trim()) {
         setErrorMsg('Please specify Owner, Repository, and PR Number.');
         setIsLoading(false);
+        setDriftLoading(false);
         return;
       }
       payload.owner = ownerInput.trim();
@@ -348,20 +411,33 @@ export const PRIntelligence: React.FC<PRIntelligenceProps> = ({ repoName }) => {
       payload.pr_number = parseInt(prNumberInput.trim(), 10);
     }
 
+    lastPayloadRef.current = payload;
+
     // Stage progress animation timer
     const stageTimer = setInterval(() => {
       setCurrentStageIdx((prev) => (prev < 5 ? prev + 1 : prev));
     }, 450);
 
     try {
-      const res = await fetch(apiUrl('/api/v1/pr/analyze'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
+      const [riskSettled, driftSettled] = await Promise.allSettled([
+        fetch(apiUrl('/api/v1/pr/analyze'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        }),
+        fetch(apiUrl('/api/v1/architecture/drift'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        }),
+      ]);
 
       clearInterval(stageTimer);
 
+      if (riskSettled.status === 'rejected') {
+        throw riskSettled.reason;
+      }
+      const res = riskSettled.value;
       if (!res.ok) {
         const errorData = await res.json().catch(() => ({}));
         throw new Error(extractErrorMessage(errorData) || 'Pull request risk calculation could not be completed.');
@@ -376,6 +452,44 @@ export const PRIntelligence: React.FC<PRIntelligenceProps> = ({ repoName }) => {
       const firstFile = data.changed_files[0]?.filename || data.affected_files[0] || null;
       setSelectedFile(firstFile);
 
+      let parsedDrift: PRDriftResult | null = null;
+      if (driftSettled.status === 'fulfilled') {
+        const driftRes = driftSettled.value;
+        if (driftRes.ok) {
+          const driftData: PRDriftResult = await driftRes.json();
+          parsedDrift = driftData;
+          setDriftResult(driftData);
+        } else {
+          const driftErrData = await driftRes.json().catch(() => ({}));
+          setDriftError(extractErrorMessage(driftErrData) || 'Architecture drift analysis failed.');
+        }
+      } else {
+        setDriftError(extractErrorMessage(driftSettled.reason) || 'Architecture drift request failed.');
+      }
+
+      // Persist in per-repo PR History
+      const targetRepoKey = (data.repo || activeRepo || '').trim().toLowerCase();
+      if (targetRepoKey && typeof window !== 'undefined') {
+        const entryId = `${data.pr_number}-${data.repo}`;
+        const newEntry = {
+          id: entryId,
+          title: data.pr_title || `PR #${data.pr_number}`,
+          prNumber: data.pr_number,
+          savedAt: new Date().toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }),
+          result: data,
+          drift: parsedDrift,
+        };
+        setPrHistory((prev) => {
+          const next = [newEntry, ...prev.filter((p) => p.id !== entryId)].slice(0, 15);
+          try {
+            localStorage.setItem(`aria-pr-history:${targetRepoKey}`, JSON.stringify(next));
+          } catch {
+            // ignore quota errors
+          }
+          return next;
+        });
+      }
+
       setTimeout(() => {
         resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }, 150);
@@ -384,8 +498,32 @@ export const PRIntelligence: React.FC<PRIntelligenceProps> = ({ repoName }) => {
       setErrorMsg(extractErrorMessage(err) || 'GitHub API or analysis pipeline failed.');
     } finally {
       setIsLoading(false);
+      setDriftLoading(false);
     }
   };
+
+  const retryDrift = useCallback(async () => {
+    if (!lastPayloadRef.current || driftLoading) return;
+    setDriftLoading(true);
+    setDriftError(null);
+    try {
+      const res = await fetch(apiUrl('/api/v1/architecture/drift'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(lastPayloadRef.current),
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(extractErrorMessage(errData) || 'Architecture drift analysis failed.');
+      }
+      const driftData: PRDriftResult = await res.json();
+      setDriftResult(driftData);
+    } catch (err: any) {
+      setDriftError(extractErrorMessage(err) || 'Architecture drift request failed.');
+    } finally {
+      setDriftLoading(false);
+    }
+  }, [driftLoading]);
 
   // Ctrl+Enter shortcut handler on input
   const handleKeyDownInput = (e: React.KeyboardEvent) => {
@@ -402,6 +540,9 @@ export const PRIntelligence: React.FC<PRIntelligenceProps> = ({ repoName }) => {
     setRepoInput('');
     setPrNumberInput('');
     setAnalysisResult(null);
+    setDriftResult(null);
+    setDriftError(null);
+    setActiveSubView('risk');
     setSelectedFile(null);
     setErrorMsg('');
     setIsCommandExpanded(true);
@@ -418,33 +559,15 @@ export const PRIntelligence: React.FC<PRIntelligenceProps> = ({ repoName }) => {
     setTimeout(() => setCopiedPath(null), 1500);
   };
 
-  // Cross-Surface Navigation: File Graph
-  const openInGraph = (file?: string) => {
-    const target = file || selectedFile || analysisResult?.changed_files[0]?.filename || '';
-    const [owner, repo] = (analysisResult?.repo || activeRepo || '').split('/');
-    window.dispatchEvent(
-      new CustomEvent('aria-open-graph', {
-        detail: { owner: owner || undefined, repo: repo || undefined, file: target, path: target, source: 'pr_risk' },
-      })
-    );
-    window.dispatchEvent(new CustomEvent('aria-navigate-tab', { detail: { tab: 'graph', file: target } }));
-  };
-
-  // Cross-Surface Navigation: Call Graph
-  const openInCallGraph = (file?: string) => {
-    const target = file || selectedFile || analysisResult?.changed_files[0]?.filename || '';
-    window.dispatchEvent(new CustomEvent('aria-navigate-tab', { detail: { tab: 'call_graph', file: target } }));
-  };
-
   // Cross-Surface Navigation: Impact Analysis
-  const openInImpact = () => {
+  const openInImpact = (file?: string) => {
     if (!analysisResult) return;
-    const firstChanged = analysisResult.changed_files[0]?.filename || '';
+    const targetFile = file || selectedFile || analysisResult.changed_files[0]?.filename || '';
     window.dispatchEvent(
       new CustomEvent('aria-open-impact', {
         detail: {
           repo: analysisResult.repo,
-          file: firstChanged,
+          file: targetFile,
           query: `Assess blast radius for PR #${analysisResult.pr_number}: ${analysisResult.pr_title}`,
         },
       })
@@ -610,84 +733,115 @@ What specific architectural review focus, test gaps, and merge risks should be c
   return (
     <div className="flex flex-col text-[#F5F7FA] min-w-0 space-y-4 font-sans">
       {/* ── ZONE 1: PAGE HEADER ─────────────────────────────────────────── */}
-      <header className="min-w-0 pb-3" style={{ borderBottom: `1px solid ${T.hairline}` }}>
-        <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-3">
+      <header className="min-w-0 pb-4 border-b border-white/[0.08]">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div className="min-w-0 max-w-2xl space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] font-bold text-[#818CF8] uppercase tracking-widest font-mono">
-                PR RISK / CHANGE SAFETY
-              </span>
-              <span className="h-1 w-1 rounded-full bg-white/20" />
-              <span className="text-[9.5px] font-mono text-[#94A3B8] uppercase tracking-wider flex items-center gap-1.5">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#34D399] shadow-[0_0_8px_rgba(52,211,153,0.5)]" />
-                INDEXED BASELINE: READY
-              </span>
-            </div>
-            <h2 className="text-lg sm:text-xl font-bold text-[#F8FAFC] tracking-tight font-mono leading-tight">
-              HOW RISKY IS THIS PROPOSED CHANGE?
+            <h2 className="text-xl sm:text-2xl font-sans font-bold text-[#F4F5F7] leading-tight">
+              PR Review
             </h2>
-            <p className="text-xs text-[#CBD5E1] leading-relaxed max-w-xl font-sans">
-              Assess blast radius, structural exposure, affected components, test exposure, and review risk before merging.
+            <p className="text-sm text-[#818895] leading-relaxed font-sans">
+              Check pull request risk, blast radius, and architecture drift before merging.
             </p>
           </div>
 
-          <div className="flex items-center gap-2.5 self-start lg:self-auto shrink-0">
-            {activeRepo && (
-              <div
-                className="px-2.5 py-1 rounded-md border text-xs font-mono text-[#CBD5E1] flex items-center gap-2"
-                style={{ background: T.surface, borderColor: T.hairline }}
+          <div className="flex items-center gap-2.5 self-start sm:self-auto shrink-0">
+            {prHistory.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowHistory((prev) => !prev)}
+                className={`px-3 py-1.5 rounded-lg border text-xs font-sans font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  showHistory
+                    ? 'border-[#38BDF8] bg-[#737DFF]/[0.10] text-white'
+                    : 'border-white/[0.08] bg-[#080A0F]/60 text-[#C3C7D0] hover:text-white hover:border-slate-500'
+                }`}
               >
-                <span className="text-[9px] uppercase tracking-wider text-[#94A3B8]">REPO:</span>
-                <span className="text-[#F8FAFC] font-semibold">{activeRepo}</span>
+                <History className="h-3.5 w-3.5 text-[#737DFF]" />
+                <span>History ({prHistory.length})</span>
+              </button>
+            )}
+
+            {activeRepo && (
+              <div className="px-3 py-1.5 rounded-lg border border-white/[0.08] bg-[#080A0F]/60 text-xs font-mono text-[#C3C7D0] flex items-center gap-2">
+                <span className="text-[#737DFF] font-semibold">Repo:</span>
+                <span className="text-[#F4F5F7]">{activeRepo}</span>
               </div>
             )}
           </div>
         </div>
       </header>
 
-      {/* ── ZONE 2: PR COMMAND CENTER & READINESS RAIL ────────────────── */}
-      <div
-        className="rounded-xl border shadow-lg overflow-hidden transition-all bg-gradient-to-b from-[#0D1220]/90 to-[#070A12]/95 backdrop-blur-xl"
-        style={{ borderColor: T.hairline }}
-      >
-        {/* Command Center Header Bar */}
-        <div
-          className="px-3.5 py-2.5 sm:px-4 sm:py-3 flex items-center justify-between"
-          style={{ borderBottom: `1px solid ${T.hairline}` }}
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <GitPullRequest className="h-3.5 w-3.5 text-[#818CF8] shrink-0" />
-            <span className="text-[10px] font-mono font-bold text-[#818CF8] uppercase tracking-widest shrink-0">
-              PR COMMAND CENTER
-            </span>
-            <span className="h-1 w-1 rounded-full bg-white/20 hidden sm:inline" />
-            <span
-              className="text-[9px] font-mono px-2 py-0.5 rounded font-bold uppercase tracking-wider"
-              style={{
-                background:
-                  validationState === 'loading'
-                    ? 'rgba(129,140,248,0.15)'
-                    : validationState === 'complete'
-                      ? 'rgba(52,211,153,0.15)'
-                      : validationState === 'failed'
-                        ? 'rgba(255,77,109,0.15)'
-                        : T.elevated,
-                color:
-                  validationState === 'loading'
-                    ? '#818CF8'
-                    : validationState === 'complete'
-                      ? '#34D399'
-                      : validationState === 'failed'
-                        ? '#FF758F'
-                        : '#CBD5E1',
-                border: '1px solid rgba(255,255,255,0.07)',
-              }}
+      {/* ── SAVED PR REVIEW HISTORY PANEL ─────────────────────────────────── */}
+      {showHistory && (
+        <section className="p-5 rounded-xl border border-white/[0.08] bg-[#080A0F]/60 space-y-4">
+          <div className="flex items-center justify-between pb-3 border-b border-white/[0.07]">
+            <div>
+              <h3 className="text-sm font-sans font-semibold text-[#F4F5F7]">
+                PR Review History
+              </h3>
+              <p className="text-xs font-sans text-[#818895] mt-0.5">
+                Revisit previously analyzed pull requests for {activeRepo}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowHistory(false)}
+              className="text-xs font-sans px-3 py-1.5 rounded-lg border border-white/[0.08] text-[#C3C7D0] hover:text-white hover:border-slate-500 transition-colors cursor-pointer"
             >
-              {validationStatus}
+              Close
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {prHistory.map((entry) => {
+              const isCurrent = analysisResult?.pr_number === entry.prNumber && analysisResult?.repo === entry.result.repo;
+              return (
+                <button
+                  key={entry.id}
+                  type="button"
+                  onClick={() => {
+                    setAnalysisResult(entry.result);
+                    setDriftResult(entry.drift);
+                    setShowHistory(false);
+                    setIsCommandExpanded(false);
+                    setErrorMsg('');
+                  }}
+                  className={`p-4 rounded-xl border text-left transition-colors flex flex-col justify-between gap-2.5 cursor-pointer ${
+                    isCurrent
+                      ? 'border-[#737DFF] bg-[#737DFF]/[0.08]'
+                      : 'border-white/[0.08] bg-transparent hover:border-slate-500'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2 w-full">
+                    <span className="text-sm font-sans font-semibold text-[#F4F5F7] line-clamp-2">
+                      {entry.title}
+                    </span>
+                    <span className="text-xs font-mono text-[#737DFF] shrink-0">
+                      #{entry.prNumber}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] font-mono text-[#818895] w-full pt-2 border-t border-white/[0.07]">
+                    <span>Risk {entry.result.risk_score}/100 · {entry.result.changed_files.length} files</span>
+                    <span>{entry.savedAt}</span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* ── ZONE 2: PR INPUT CARD ──────────────────────────────────────── */}
+      <div className="rounded-xl border border-white/[0.08] bg-[#080A0F]/60 overflow-hidden transition-all">
+        {/* Command Center Header Bar */}
+        <div className="px-4 py-3 sm:px-5 flex items-center justify-between bg-transparent border-b border-white/[0.07]">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <GitPullRequest className="h-4 w-4 text-[#737DFF] shrink-0" />
+            <span className="text-sm font-sans font-semibold text-[#F4F5F7] shrink-0">
+              Analyze Pull Request
             </span>
 
             {analysisResult && !isCommandExpanded && (
-              <span className="text-[11px] font-mono text-[#CBD5E1] max-w-xs sm:max-w-md truncate ml-2">
+              <span className="text-[11px] font-mono text-[#C3C7D0] max-w-xs sm:max-w-md truncate ml-2">
                 PR #{analysisResult.pr_number} &middot; {analysisResult.repo} &middot; ANALYZED{' '}
                 {relativeTime(analysisResult.analyzed_at).toUpperCase()}
               </span>
@@ -695,24 +849,12 @@ What specific architectural review focus, test gaps, and merge risks should be c
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <span className="text-[10px] font-mono text-[#94A3B8] hidden xl:inline">
-              Press{' '}
-              <kbd className="px-1.5 py-0.5 rounded text-[#CBD5E1]" style={{ background: T.inputBg, border: `1px solid ${T.inputBorder}` }}>
-                /
-              </kbd>{' '}
-              to focus &middot;{' '}
-              <kbd className="px-1.5 py-0.5 rounded text-[#CBD5E1]" style={{ background: T.inputBg, border: `1px solid ${T.inputBorder}` }}>
-                Ctrl+Enter
-              </kbd>{' '}
-              to analyze
-            </span>
-
             {analysisResult && (
               <>
                 <button
                   type="button"
                   onClick={resetToNewPR}
-                  className="px-2.5 py-1 rounded hover:bg-[#131A2E] text-[10.5px] font-mono text-[#CBD5E1] hover:text-[#F8FAFC] flex items-center gap-1.5 transition-colors"
+                  className="px-2.5 py-1 rounded hover:bg-white/[0.04] text-[10.5px] font-mono text-[#C3C7D0] hover:text-[#F4F5F7] flex items-center gap-1.5 transition-colors"
                   style={{ background: T.elevated, border: '1px solid rgba(255,255,255,0.07)' }}
                   title="Clear inputs and start a new PR analysis"
                 >
@@ -723,7 +865,7 @@ What specific architectural review focus, test gaps, and merge risks should be c
                 <button
                   type="button"
                   onClick={() => setIsCommandExpanded(!isCommandExpanded)}
-                  className="px-2.5 py-1 rounded hover:bg-[#131A2E] text-[10.5px] font-mono text-[#CBD5E1] hover:text-[#F8FAFC] flex items-center gap-1.5 transition-colors"
+                  className="px-2.5 py-1 rounded hover:bg-white/[0.04] text-[10.5px] font-mono text-[#C3C7D0] hover:text-[#F4F5F7] flex items-center gap-1.5 transition-colors"
                   style={{ background: T.elevated, border: '1px solid rgba(255,255,255,0.07)' }}
                 >
                   {isCommandExpanded ? (
@@ -751,7 +893,7 @@ What specific architectural review focus, test gaps, and merge risks should be c
               <button
                 type="button"
                 onClick={() => setUseUrl(true)}
-                className={`font-mono text-xs uppercase tracking-wider pb-1.5 transition-colors relative ${useUrl ? 'text-[#F8FAFC] font-bold' : 'text-[#94A3B8] hover:text-[#CBD5E1]'
+                className={`font-mono text-xs uppercase tracking-wider pb-1.5 transition-colors relative ${useUrl ? 'text-[#F4F5F7] font-bold' : 'text-[#818895] hover:text-[#C3C7D0]'
                   }`}
               >
                 PR URL
@@ -760,7 +902,7 @@ What specific architectural review focus, test gaps, and merge risks should be c
               <button
                 type="button"
                 onClick={() => setUseUrl(false)}
-                className={`font-mono text-xs uppercase tracking-wider pb-1.5 transition-colors relative ${!useUrl ? 'text-[#F8FAFC] font-bold' : 'text-[#94A3B8] hover:text-[#CBD5E1]'
+                className={`font-mono text-xs uppercase tracking-wider pb-1.5 transition-colors relative ${!useUrl ? 'text-[#F4F5F7] font-bold' : 'text-[#818895] hover:text-[#C3C7D0]'
                   }`}
               >
                 REPOSITORY COORDINATES
@@ -771,7 +913,7 @@ What specific architectural review focus, test gaps, and merge risks should be c
             {/* Inputs */}
             {useUrl ? (
               <div className="space-y-1.5">
-                <label htmlFor="pr-url-input" className="text-[10px] font-mono font-bold text-[#94A3B8] uppercase tracking-wider block">
+                <label htmlFor="pr-url-input" className="text-[10px] font-mono font-bold text-[#818895] uppercase tracking-wider block">
                   GITHUB PULL REQUEST URL
                 </label>
                 <div className="relative">
@@ -783,14 +925,14 @@ What specific architectural review focus, test gaps, and merge risks should be c
                     onChange={(e) => setPrUrlInput(e.target.value)}
                     onKeyDown={handleKeyDownInput}
                     placeholder="https://github.com/owner/repo/pull/123"
-                    className="w-full rounded-lg px-3 py-2 text-xs text-[#F8FAFC] placeholder-[#64748B] font-mono focus:border-[#818CF8] focus-visible:outline-none transition-colors leading-relaxed"
+                    className="w-full rounded-lg px-3 py-2 text-xs text-[#F4F5F7] placeholder-[#64748B] font-mono focus:border-[#818CF8] focus-visible:outline-none transition-colors leading-relaxed"
                     style={{ background: T.inputBg, border: `1px solid ${T.inputBorder}` }}
                   />
                   {prUrlInput && (
                     <button
                       type="button"
                       onClick={() => setPrUrlInput('')}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#94A3B8] hover:text-[#F8FAFC]"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#818895] hover:text-[#F4F5F7]"
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
@@ -800,7 +942,7 @@ What specific architectural review focus, test gaps, and merge risks should be c
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="space-y-1">
-                  <label htmlFor="pr-owner-input" className="text-[10px] font-mono font-bold text-[#94A3B8] uppercase tracking-wider block">
+                  <label htmlFor="pr-owner-input" className="text-[10px] font-mono font-bold text-[#818895] uppercase tracking-wider block">
                     OWNER
                   </label>
                   <input
@@ -809,12 +951,12 @@ What specific architectural review focus, test gaps, and merge risks should be c
                     value={ownerInput}
                     onChange={(e) => setOwnerInput(e.target.value)}
                     placeholder="geturbackend"
-                    className="w-full rounded-lg px-3 py-1.5 text-xs text-[#F8FAFC] placeholder-[#64748B] font-mono focus:border-[#818CF8] focus-visible:outline-none"
+                    className="w-full rounded-lg px-3 py-1.5 text-xs text-[#F4F5F7] placeholder-[#64748B] font-mono focus:border-[#818CF8] focus-visible:outline-none"
                     style={{ background: T.inputBg, border: `1px solid ${T.inputBorder}` }}
                   />
                 </div>
                 <div className="space-y-1">
-                  <label htmlFor="pr-repo-input" className="text-[10px] font-mono font-bold text-[#94A3B8] uppercase tracking-wider block">
+                  <label htmlFor="pr-repo-input" className="text-[10px] font-mono font-bold text-[#818895] uppercase tracking-wider block">
                     REPOSITORY
                   </label>
                   <input
@@ -823,12 +965,12 @@ What specific architectural review focus, test gaps, and merge risks should be c
                     value={repoInput}
                     onChange={(e) => setRepoInput(e.target.value)}
                     placeholder="urbackend"
-                    className="w-full rounded-lg px-3 py-1.5 text-xs text-[#F8FAFC] placeholder-[#64748B] font-mono focus:border-[#818CF8] focus-visible:outline-none"
+                    className="w-full rounded-lg px-3 py-1.5 text-xs text-[#F4F5F7] placeholder-[#64748B] font-mono focus:border-[#818CF8] focus-visible:outline-none"
                     style={{ background: T.inputBg, border: `1px solid ${T.inputBorder}` }}
                   />
                 </div>
                 <div className="space-y-1">
-                  <label htmlFor="pr-number-input" className="text-[10px] font-mono font-bold text-[#94A3B8] uppercase tracking-wider block">
+                  <label htmlFor="pr-number-input" className="text-[10px] font-mono font-bold text-[#818895] uppercase tracking-wider block">
                     PR NUMBER
                   </label>
                   <input
@@ -837,48 +979,17 @@ What specific architectural review focus, test gaps, and merge risks should be c
                     value={prNumberInput}
                     onChange={(e) => setPrNumberInput(e.target.value)}
                     placeholder="402"
-                    className="w-full rounded-lg px-3 py-1.5 text-xs text-[#F8FAFC] placeholder-[#64748B] font-mono focus:border-[#818CF8] focus-visible:outline-none"
+                    className="w-full rounded-lg px-3 py-1.5 text-xs text-[#F4F5F7] placeholder-[#64748B] font-mono focus:border-[#818CF8] focus-visible:outline-none"
                     style={{ background: T.inputBg, border: `1px solid ${T.inputBorder}` }}
                   />
                 </div>
               </div>
             )}
 
-            {/* Compact System Readiness Rail (Section 6) */}
-            <div
-              className="p-2.5 rounded-lg grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10px] font-mono"
-              style={{ background: T.surface, border: `1px solid ${T.hairline}` }}
-            >
-              <div className="flex items-center justify-between px-2 py-1 rounded bg-[#050609] border border-white/[0.04]">
-                <span className="text-[#94A3B8]">GITHUB AUTH:</span>
-                <span className={healthStatus?.github_auth ? 'text-[#34D399] font-bold' : 'text-[#FF758F] font-bold'}>
-                  {healthStatus?.github_auth ? '● ACTIVE' : '● UNAVAILABLE'}
-                </span>
-              </div>
-              <div className="flex items-center justify-between px-2 py-1 rounded bg-[#050609] border border-white/[0.04]">
-                <span className="text-[#94A3B8]">DEPENDENCY GRAPH:</span>
-                <span className={healthStatus?.graph_available ? 'text-[#34D399] font-bold' : 'text-[#FF758F] font-bold'}>
-                  {healthStatus?.graph_available ? '● READY' : '● UNAVAILABLE'}
-                </span>
-              </div>
-              <div className="flex items-center justify-between px-2 py-1 rounded bg-[#050609] border border-white/[0.04]">
-                <span className="text-[#94A3B8]">SYMBOL INDEX:</span>
-                <span className={healthStatus?.symbol_index_available ? 'text-[#34D399] font-bold' : 'text-[#FF758F] font-bold'}>
-                  {healthStatus?.symbol_index_available ? '● READY' : '● UNAVAILABLE'}
-                </span>
-              </div>
-              <div className="flex items-center justify-between px-2 py-1 rounded bg-[#050609] border border-white/[0.04]">
-                <span className="text-[#94A3B8]">BASELINE GRAPH:</span>
-                <span className={healthStatus?.analysis_exists ? 'text-[#34D399] font-bold' : 'text-[#FF758F] font-bold'}>
-                  {healthStatus?.analysis_exists ? '● READY' : '● UNAVAILABLE'}
-                </span>
-              </div>
-            </div>
-
             {/* Prerequisite warning banner if missing */}
             {!hasPrerequisites && (
               <div
-                className="p-3 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs font-mono"
+                className="p-3 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs font-sans"
                 style={{ background: 'rgba(252,211,77,0.08)', border: '1px solid rgba(252,211,77,0.3)', color: '#FCD34D' }}
               >
                 <div className="flex items-center gap-2">
@@ -889,52 +1000,30 @@ What specific architectural review focus, test gaps, and merge risks should be c
                   type="button"
                   onClick={repair}
                   disabled={isRepairing}
-                  className="px-3 py-1 rounded bg-[#FCD34D]/20 hover:bg-[#FCD34D]/30 text-[#F8FAFC] text-xs font-bold uppercase transition-colors shrink-0"
+                  className="px-3 py-1.5 rounded bg-[#FCD34D]/20 hover:bg-[#FCD34D]/30 text-[#F4F5F7] text-xs font-semibold transition-colors shrink-0 cursor-pointer"
                 >
-                  {isRepairing ? 'REPAIRING BASELINE…' : 'REPAIR BASELINE'}
+                  {isRepairing ? 'Repairing baseline…' : 'Repair baseline'}
                 </button>
               </div>
             )}
 
-            {/* Presets & Primary CTA bar */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-[10px] font-mono font-bold text-[#94A3B8] uppercase tracking-wider shrink-0">
-                  EXAMPLE PRS:
-                </span>
-                <button
-                  type="button"
-                  onClick={() => handleSubmit(undefined, 'https://github.com/geturbackend/urbackend/pull/402')}
-                  className="px-2.5 py-1 rounded hover:bg-[#131A2E] text-[11px] font-mono text-[#CBD5E1] hover:text-[#F8FAFC] transition-colors"
-                  style={{ background: T.elevated, border: '1px solid rgba(255,255,255,0.07)' }}
-                >
-                  geturbackend #402 (OAuth)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSubmit(undefined, 'https://github.com/geturbackend/urbackend/pull/415')}
-                  className="px-2.5 py-1 rounded hover:bg-[#131A2E] text-[11px] font-mono text-[#CBD5E1] hover:text-[#F8FAFC] transition-colors"
-                  style={{ background: T.elevated, border: '1px solid rgba(255,255,255,0.07)' }}
-                >
-                  geturbackend #415 (DB Query)
-                </button>
-              </div>
-
+            {/* Primary CTA bar */}
+            <div className="flex items-center justify-end pt-1">
               <button
                 type="button"
                 onClick={() => handleSubmit()}
                 disabled={isLoading || !isFormValid}
-                className="px-5 py-2 rounded-lg bg-[#818CF8] hover:bg-[#A5B4FC] active:bg-[#6366F1] shadow-[0_0_20px_rgba(129,140,248,0.25)] disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold font-mono tracking-wider transition-colors flex items-center justify-center gap-2 shrink-0 cursor-pointer"
+                className="px-5 py-2.5 rounded-lg bg-[#737DFF] hover:bg-[#9199FF] disabled:opacity-40 disabled:cursor-not-allowed text-white text-sm font-sans font-semibold transition-colors flex items-center justify-center gap-2 shrink-0 cursor-pointer"
               >
                 {isLoading ? (
                   <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    <span>ANALYZING PULL REQUEST…</span>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Analyzing Pull Request…</span>
                   </>
                 ) : (
                   <>
-                    <span>ANALYZE PULL REQUEST</span>
-                    <ArrowRight className="h-3 w-3" />
+                    <span>Analyze Pull Request</span>
+                    <ArrowRight className="h-4 w-4" />
                   </>
                 )}
               </button>
@@ -943,17 +1032,17 @@ What specific architectural review focus, test gaps, and merge risks should be c
         )}
       </div>
 
-      {/* ── ZONE 3: 6-STAGE ANALYSIS PIPELINE ───────────────────────────── */}
+      {/* ── ZONE 3: 6-STAGE ANALYSIS PIPELINE (ONLY WHILE LOADING) ─────── */}
+      {isLoading && (
       <div
-        className="p-3.5 rounded-xl border font-mono text-xs bg-gradient-to-b from-[#0D1220]/90 to-[#070A12]/95 backdrop-blur-xl"
-        style={{ borderColor: T.hairline }}
+        className="p-4 rounded-xl border border-white/[0.08] bg-[#080A0F]/60 font-mono text-xs"
       >
         <div className="flex items-center justify-between pb-2.5 border-b border-white/[0.055]">
-          <span className="text-[10px] font-bold text-[#94A3B8] uppercase tracking-widest flex items-center gap-2">
-            <Workflow className="h-3.5 w-3.5 text-[#818CF8]" />
+          <span className="text-[10px] font-bold text-[#818895] uppercase tracking-widest flex items-center gap-2">
+            <Workflow className="h-3.5 w-3.5 text-[#737DFF]" />
             PR RISK ANALYSIS PIPELINE
           </span>
-          <span className="text-[9px] text-[#94A3B8] uppercase tracking-wider">
+          <span className="text-[9px] text-[#818895] uppercase tracking-wider">
             6 FORENSIC STAGES
           </span>
         </div>
@@ -987,27 +1076,81 @@ What specific architectural review focus, test gaps, and merge risks should be c
             return (
               <div
                 key={stage.id}
-                className={`p-2 rounded-lg space-y-1 transition-all ${isActive ? 'border-[#818CF8] bg-[#131A2E]' : 'border-white/[0.055] bg-[#0A0D14]'
+                className={`p-2 rounded-lg space-y-1 transition-all ${isActive ? 'border-[#818CF8] bg-white/[0.04]' : 'border-white/[0.055] bg-[#0A0D14]'
                   }`}
                 style={{ border: `1px solid ${isActive ? '#818CF8' : T.hairline}` }}
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-[9px] text-[#94A3B8] font-bold">{stage.num}</span>
+                  <span className="text-[9px] text-[#818895] font-bold">{stage.num}</span>
                   {isComplete ? (
-                    <Check className="h-3 w-3 text-[#34D399]" />
+                    <Check className="h-3 w-3 text-[#35D3A0]" />
                   ) : isActive ? (
-                    <Loader2 className="h-3 w-3 text-[#818CF8] animate-spin" />
+                    <Loader2 className="h-3 w-3 text-[#737DFF] animate-spin" />
                   ) : (
                     <span className="h-1.5 w-1.5 rounded-full" style={{ background: dotColor }} />
                   )}
                 </div>
-                <span className="text-[11px] font-bold text-[#F8FAFC] block truncate">{stage.name}</span>
-                <span className="text-[9px] text-[#94A3B8] block truncate">{stage.desc}</span>
+                <span className="text-[11px] font-bold text-[#F4F5F7] block truncate">{stage.name}</span>
+                <span className="text-[9px] text-[#818895] block truncate">{stage.desc}</span>
               </div>
             );
           })}
         </div>
       </div>
+      )}
+
+      {/* ── OPEN PULL REQUESTS PICKER (WHEN IDLE) ─────────────────────────── */}
+      {!analysisResult && !isLoading && !showHistory && (loadingOpenPulls || openPulls.length > 0) && (
+        <section className="p-5 rounded-xl border border-white/[0.08] bg-[#080A0F]/60 space-y-3.5">
+          <div className="flex items-center justify-between pb-2.5 border-b border-white/[0.07]">
+            <div>
+              <h3 className="text-sm font-sans font-semibold text-[#F4F5F7]">
+                Open Pull Requests
+              </h3>
+              <p className="text-xs font-sans text-[#818895] mt-0.5">
+                Click any open PR from {activeRepo} to analyze merge risk and drift.
+              </p>
+            </div>
+            {loadingOpenPulls && (
+              <Loader2 className="h-4 w-4 animate-spin text-[#737DFF]" />
+            )}
+          </div>
+
+          {openPulls.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {openPulls.map((pr) => (
+                <button
+                  key={pr.number}
+                  type="button"
+                  onClick={() => {
+                    setUseUrl(true);
+                    setPrUrlInput(pr.html_url);
+                    handleSubmit(undefined, pr.html_url);
+                  }}
+                  className="p-3.5 rounded-lg border border-white/[0.08] bg-transparent hover:border-[#737DFF] text-left transition-colors flex flex-col justify-between gap-2 cursor-pointer"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-sm font-sans font-medium text-[#F4F5F7] line-clamp-2">
+                      {pr.title}
+                    </span>
+                    <span className="text-xs font-mono text-[#737DFF] shrink-0">
+                      #{pr.number}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] font-mono text-[#818895]">
+                    <span>{pr.user ? `@${pr.user}` : 'GitHub PR'}</span>
+                    {pr.head_ref && pr.base_ref && (
+                      <span className="truncate max-w-[180px]">
+                        {pr.head_ref} &rarr; {pr.base_ref}
+                      </span>
+                    )}
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* ── ERROR DISPLAY ───────────────────────────────────────────────── */}
       {errorMsg && (
@@ -1021,7 +1164,7 @@ What specific architectural review focus, test gaps, and merge risks should be c
             <span className="text-xs font-bold text-[#FF758F] uppercase block">
               PR ANALYSIS FAILED
             </span>
-            <p className="text-[#CBD5E1] font-sans leading-relaxed">{errorMsg}</p>
+            <p className="text-[#C3C7D0] font-sans leading-relaxed">{errorMsg}</p>
             <button
               type="button"
               onClick={() => handleSubmit()}
@@ -1036,19 +1179,89 @@ What specific architectural review focus, test gaps, and merge risks should be c
       {/* ── ZONE 4 & 5: RESULTS WORKSPACE ───────────────────────────────── */}
       {analysisResult && (
         <div ref={resultsRef} className="space-y-4">
+          {/* Unified PR Review Sub-View Switcher */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-2 rounded-xl bg-[#0A0D14] border border-white/[0.08]">
+            <div className="flex items-center gap-1.5" role="tablist" aria-label="PR Review Sections">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeSubView === 'risk'}
+                onClick={() => setActiveSubView('risk')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-colors flex items-center gap-2 ${
+                  activeSubView === 'risk'
+                    ? 'bg-[#818CF8]/20 text-[#F4F5F7] border border-[#818CF8]/40'
+                    : 'text-[#818895] hover:text-[#F4F5F7] hover:bg-white/[0.04] border border-transparent'
+                }`}
+              >
+                <ShieldAlert className="h-3.5 w-3.5 text-[#737DFF]" />
+                <span>RISK &amp; REVIEW</span>
+                <span className="px-1.5 py-0.5 rounded text-[9px] bg-white/[0.06] text-[#C3C7D0]">
+                  {analysisResult.risk_score}/100
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeSubView === 'drift'}
+                onClick={() => setActiveSubView('drift')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-colors flex items-center gap-2 ${
+                  activeSubView === 'drift'
+                    ? 'bg-[#818CF8]/20 text-[#F4F5F7] border border-[#818CF8]/40'
+                    : 'text-[#818895] hover:text-[#F4F5F7] hover:bg-white/[0.04] border border-transparent'
+                }`}
+              >
+                <Layers className="h-3.5 w-3.5 text-[#737DFF]" />
+                <span>ARCHITECTURE DRIFT</span>
+                {driftLoading ? (
+                  <Loader2 className="h-3 w-3 animate-spin text-[#737DFF]" />
+                ) : driftResult ? (
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[9px] ${
+                      (driftResult.new_cycles?.length ?? 0) > 0
+                        ? 'bg-[#FF4D6D]/20 text-[#FF4D6D]'
+                        : 'bg-white/[0.06] text-[#C3C7D0]'
+                    }`}
+                  >
+                    {driftResult.new_cycles?.length ?? 0} cycles · {driftResult.architecture_risk_score}/100
+                  </span>
+                ) : driftError ? (
+                  <span className="px-1.5 py-0.5 rounded text-[9px] bg-[#FF758F]/15 text-[#FF758F]">ERR</span>
+                ) : null}
+              </button>
+            </div>
+
+            <div className="px-2 text-[10.5px] font-mono text-[#818895] flex items-center gap-2">
+              <span>SIZE: <strong className="text-[#F4F5F7]">{analysisResult.pr_size}</strong></span>
+              <span>&middot;</span>
+              <span>BLAST: <strong className="text-[#F4F5F7]">{analysisResult.impact_radius} files</strong></span>
+            </div>
+          </div>
+
+          {activeSubView === 'drift' ? (
+            <DriftPanel
+              driftResult={driftResult}
+              driftLoading={driftLoading}
+              driftError={driftError}
+              onRetryDrift={retryDrift}
+              onOpenImpact={openInImpact}
+              onOpenChat={openInChat}
+            />
+          ) : (
+            <>
           {/* ── ZONE 4: EXECUTIVE PR RISK BRIEF ─────────────────────────── */}
           <section
             aria-labelledby="pr-executive-brief"
-            className="p-4 sm:p-5 rounded-xl space-y-3.5 bg-gradient-to-b from-[#0D1220]/90 to-[#070A12]/95 backdrop-blur-xl"
+            className="p-4 sm:p-5 rounded-xl space-y-3.5 bg-[#080A0F]/60 "
             style={{ border: `1px solid ${T.hairline}` }}
           >
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-3 border-b border-white/[0.055]">
               <div>
-                <span className="text-[9.5px] font-mono font-bold text-[#818CF8] uppercase tracking-widest block">
+                <span className="text-[9.5px] font-mono font-bold text-[#737DFF] uppercase tracking-widest block">
                   EXECUTIVE PR RISK BRIEF
                 </span>
                 <div className="flex items-center gap-2 mt-0.5 flex-wrap">
-                  <h3 id="pr-executive-brief" className="font-mono text-sm sm:text-base font-bold text-[#F8FAFC]">
+                  <h3 id="pr-executive-brief" className="font-mono text-sm sm:text-base font-bold text-[#F4F5F7]">
                     PR #{analysisResult.pr_number} &middot; {analysisResult.pr_title}
                   </h3>
                   <span
@@ -1058,7 +1271,7 @@ What specific architectural review focus, test gaps, and merge risks should be c
                     {analysisResult.risk_level} RISK
                   </span>
                 </div>
-                <p className="text-[11px] font-mono text-[#94A3B8] mt-0.5">
+                <p className="text-[11px] font-mono text-[#818895] mt-0.5">
                   {analysisResult.repo} &middot; ANALYZED {relativeTime(analysisResult.analyzed_at).toUpperCase()}
                 </p>
               </div>
@@ -1068,7 +1281,7 @@ What specific architectural review focus, test gaps, and merge risks should be c
                   href={analysisResult.pr_url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="px-3 py-1.5 rounded-md hover:bg-[#131A2E] text-[#CBD5E1] hover:text-[#F8FAFC] text-xs font-mono transition-colors flex items-center gap-1.5"
+                  className="px-3 py-1.5 rounded-md hover:bg-white/[0.04] text-[#C3C7D0] hover:text-[#F4F5F7] text-xs font-mono transition-colors flex items-center gap-1.5"
                   style={{ background: T.elevated, border: '1px solid rgba(255,255,255,0.07)' }}
                 >
                   <span>VIEW ON GITHUB</span>
@@ -1089,13 +1302,13 @@ What specific architectural review focus, test gaps, and merge risks should be c
                   <div className="flex items-baseline justify-between">
                     <span className="text-3xl font-bold tracking-tight tabular-nums" style={{ color: riskTone.text }}>
                       {analysisResult.risk_score}
-                      <span className="text-sm text-[#94A3B8] font-normal"> / 100</span>
+                      <span className="text-sm text-[#818895] font-normal"> / 100</span>
                     </span>
                     <span className="text-[10px] font-mono font-bold uppercase tracking-widest" style={{ color: riskTone.text }}>
                       {analysisResult.risk_level} RISK
                     </span>
                   </div>
-                  <span className="text-[9px] font-mono text-[#94A3B8] uppercase tracking-wider block">
+                  <span className="text-[9px] font-mono text-[#818895] uppercase tracking-wider block">
                     {analysisResult.risk_score < 30
                       ? 'LOCALIZED DIFF · LOW DRIFT'
                       : analysisResult.risk_score < 60
@@ -1107,14 +1320,14 @@ What specific architectural review focus, test gaps, and merge risks should be c
                 {/* 2. AFFECTED FILES (Dominant) */}
                 <div className="p-3.5 space-y-1" style={{ background: T.surface }}>
                   <div className="flex items-baseline justify-between">
-                    <span className="text-3xl font-bold tracking-tight text-[#F8FAFC] tabular-nums">
+                    <span className="text-3xl font-bold tracking-tight text-[#F4F5F7] tabular-nums">
                       {analysisResult.affected_files.length || analysisResult.changed_files.length}
                     </span>
-                    <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-[#818CF8]">
+                    <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-[#737DFF]">
                       AFFECTED FILES
                     </span>
                   </div>
-                  <span className="text-[9px] font-mono text-[#94A3B8] uppercase tracking-wider block">
+                  <span className="text-[9px] font-mono text-[#818895] uppercase tracking-wider block">
                     TOTAL REACHABLE IN REPO
                   </span>
                 </div>
@@ -1122,14 +1335,14 @@ What specific architectural review focus, test gaps, and merge risks should be c
                 {/* 3. DOWNSTREAM REACH (Dominant) */}
                 <div className="p-3.5 space-y-1" style={{ background: T.surface }}>
                   <div className="flex items-baseline justify-between">
-                    <span className="text-3xl font-bold tracking-tight text-[#FCD34D] tabular-nums">
+                    <span className="text-3xl font-bold tracking-tight text-[#D8AE47] tabular-nums">
                       {analysisResult.impact_radius}
                     </span>
-                    <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-[#FCD34D]">
+                    <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-[#D8AE47]">
                       {analysisResult.blast_radius}
                     </span>
                   </div>
-                  <span className="text-[9px] font-mono text-[#94A3B8] uppercase tracking-wider block">
+                  <span className="text-[9px] font-mono text-[#818895] uppercase tracking-wider block">
                     TRANSITIVE DOWNSTREAM REACH
                   </span>
                 </div>
@@ -1140,15 +1353,15 @@ What specific architectural review focus, test gaps, and merge risks should be c
                 {/* 4. FILES CHANGED */}
                 <div className="p-2.5 px-3 space-y-0.5" style={{ background: T.elevated }}>
                   <div className="flex items-baseline justify-between">
-                    <span className="text-lg font-bold text-[#F8FAFC] tabular-nums">
+                    <span className="text-lg font-bold text-[#F4F5F7] tabular-nums">
                       {analysisResult.changed_files.length}
                     </span>
-                    <span className="text-[8.5px] font-mono font-bold text-[#94A3B8] uppercase tracking-widest">
+                    <span className="text-[8.5px] font-mono font-bold text-[#818895] uppercase tracking-widest">
                       FILES
                     </span>
                   </div>
-                  <span className="text-[8.5px] font-mono text-[#94A3B8] uppercase block">
-                    <span className="text-[#34D399]">+{analysisResult.total_additions}</span> /{' '}
+                  <span className="text-[8.5px] font-mono text-[#818895] uppercase block">
+                    <span className="text-[#35D3A0]">+{analysisResult.total_additions}</span> /{' '}
                     <span className="text-[#FF758F]">-{analysisResult.total_deletions}</span>
                   </span>
                 </div>
@@ -1156,16 +1369,16 @@ What specific architectural review focus, test gaps, and merge risks should be c
                 {/* 5. SYMBOLS TOUCHED */}
                 <div className="p-2.5 px-3 space-y-0.5" style={{ background: T.elevated }}>
                   <div className="flex items-baseline justify-between">
-                    <span className="text-lg font-bold text-[#F8FAFC] tabular-nums">
+                    <span className="text-lg font-bold text-[#F4F5F7] tabular-nums">
                       {analysisResult.added_symbols.length +
                         analysisResult.modified_symbols.length +
                         analysisResult.removed_symbols.length}
                     </span>
-                    <span className="text-[8.5px] font-mono font-bold text-[#94A3B8] uppercase tracking-widest">
+                    <span className="text-[8.5px] font-mono font-bold text-[#818895] uppercase tracking-widest">
                       SYMBOLS
                     </span>
                   </div>
-                  <span className="text-[8.5px] font-mono text-[#94A3B8] uppercase block">
+                  <span className="text-[8.5px] font-mono text-[#818895] uppercase block">
                     {analysisResult.modified_symbols.length} MODIFIED &middot; {analysisResult.added_symbols.length} ADDED
                   </span>
                 </div>
@@ -1174,16 +1387,16 @@ What specific architectural review focus, test gaps, and merge risks should be c
                 <div className="p-2.5 px-3 space-y-0.5" style={{ background: T.elevated }}>
                   <div className="flex items-baseline justify-between">
                     <span
-                      className={`text-lg font-bold tabular-nums ${testExposure?.hasDirectTests ? 'text-[#34D399]' : 'text-[#FCD34D]'
+                      className={`text-lg font-bold tabular-nums ${testExposure?.hasDirectTests ? 'text-[#35D3A0]' : 'text-[#D8AE47]'
                         }`}
                     >
                       {testExposure?.changedTests.length || 0}
                     </span>
-                    <span className="text-[8.5px] font-mono font-bold text-[#94A3B8] uppercase tracking-widest">
+                    <span className="text-[8.5px] font-mono font-bold text-[#818895] uppercase tracking-widest">
                       TEST IMPACT
                     </span>
                   </div>
-                  <span className="text-[8.5px] font-mono text-[#94A3B8] uppercase block truncate">
+                  <span className="text-[8.5px] font-mono text-[#818895] uppercase block truncate">
                     {testExposure?.hasDirectTests ? 'DIRECT TESTS MODIFIED' : 'NO DIRECT TESTS'}
                   </span>
                 </div>
@@ -1191,14 +1404,14 @@ What specific architectural review focus, test gaps, and merge risks should be c
                 {/* 7. PR SIZE */}
                 <div className="p-2.5 px-3 space-y-0.5" style={{ background: T.elevated }}>
                   <div className="flex items-baseline justify-between">
-                    <span className="text-lg font-bold text-[#818CF8] tabular-nums">
+                    <span className="text-lg font-bold text-[#737DFF] tabular-nums">
                       {analysisResult.pr_size}
                     </span>
-                    <span className="text-[8.5px] font-mono font-bold text-[#818CF8] uppercase tracking-widest">
+                    <span className="text-[8.5px] font-mono font-bold text-[#737DFF] uppercase tracking-widest">
                       PR SIZE
                     </span>
                   </div>
-                  <span className="text-[8.5px] font-mono text-[#94A3B8] uppercase block">
+                  <span className="text-[8.5px] font-mono text-[#818895] uppercase block">
                     MAX DEPTH {analysisResult.max_depth} HOPS
                   </span>
                 </div>
@@ -1209,16 +1422,16 @@ What specific architectural review focus, test gaps, and merge risks should be c
           {/* ── ZONE 5: RISK FACTOR FORENSIC ANALYSIS (Section 10) ────────── */}
           <section
             aria-labelledby="pr-risk-factors"
-            className="p-4 sm:p-5 rounded-xl space-y-3.5 bg-gradient-to-b from-[#0D1220]/90 to-[#070A12]/95 backdrop-blur-xl"
+            className="p-4 sm:p-5 rounded-xl space-y-3.5 bg-[#080A0F]/60 "
             style={{ border: `1px solid ${T.hairline}` }}
           >
             <div className="flex items-center justify-between pb-2.5 border-b border-white/[0.055]">
               <div>
-                <h3 id="pr-risk-factors" className="text-xs font-bold font-mono text-[#F8FAFC] uppercase tracking-wider flex items-center gap-2">
-                  <Cpu className="h-3.5 w-3.5 text-[#818CF8]" />
+                <h3 id="pr-risk-factors" className="text-xs font-bold font-mono text-[#F4F5F7] uppercase tracking-wider flex items-center gap-2">
+                  <Cpu className="h-3.5 w-3.5 text-[#737DFF]" />
                   RISK FACTORS ({riskFactors.length})
                 </h3>
-                <p className="text-[10.5px] text-[#CBD5E1] font-sans mt-0.5">
+                <p className="text-[10.5px] text-[#C3C7D0] font-sans mt-0.5">
                   Forensic evaluation of PR impact vectors and weighted regression scores.
                 </p>
               </div>
@@ -1231,18 +1444,21 @@ What specific architectural review focus, test gaps, and merge risks should be c
             </div>
 
             <div className="space-y-1.5 font-mono text-xs">
-              {riskFactors.map((factor, idx) => (
+              {(() => {
+                const activeFactors = riskFactors.filter((f) => f.score > 0 || f.severity !== 'LOW');
+                const displayFactors = activeFactors.length > 0 ? activeFactors : riskFactors.slice(0, 3);
+                return displayFactors.map((factor, idx) => (
                 <div
                   key={idx}
-                  className="p-3 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 transition-colors hover:bg-[#131A2E]"
+                  className="p-3 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 transition-colors hover:bg-transparent"
                   style={{ background: T.surface, border: `1px solid ${T.hairline}` }}
                 >
                   <div className="space-y-0.5 min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                      <span className="text-[9px] font-bold text-[#94A3B8] shrink-0">
+                      <span className="text-[9px] font-bold text-[#818895] shrink-0">
                         {String(idx + 1).padStart(2, '0')}
                       </span>
-                      <span className="text-xs font-bold text-[#F8FAFC] uppercase tracking-wider">
+                      <span className="text-xs font-bold text-[#F4F5F7] uppercase tracking-wider">
                         {factor.name}
                       </span>
                       <span
@@ -1252,33 +1468,34 @@ What specific architectural review focus, test gaps, and merge risks should be c
                         {factor.severity}
                       </span>
                     </div>
-                    <p className="text-[11px] text-[#CBD5E1] font-sans leading-relaxed">{factor.detail}</p>
+                    <p className="text-[11px] text-[#C3C7D0] font-sans leading-relaxed">{factor.detail}</p>
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0 self-end sm:self-center text-xs">
-                    <span className="text-[10px] text-[#94A3B8]">WEIGHT:</span>
-                    <span className="text-[11px] font-bold text-[#F8FAFC] px-2 py-0.5 rounded bg-[#050609] border border-white/[0.07] tabular-nums">
+                    <span className="text-[10px] text-[#818895]">WEIGHT:</span>
+                    <span className="text-[11px] font-bold text-[#F4F5F7] px-2 py-0.5 rounded bg-[#050609] border border-white/[0.08] tabular-nums">
                       {factor.score} PTS
                     </span>
                   </div>
                 </div>
-              ))}
+                ));
+              })()}
             </div>
           </section>
 
           {/* ── ZONE 6: AFFECTED ARCHITECTURE & HOTSPOTS (Section 11) ──────── */}
           <section
             aria-labelledby="pr-architecture-heading"
-            className="p-4 sm:p-5 rounded-xl space-y-3.5 bg-gradient-to-b from-[#0D1220]/90 to-[#070A12]/95 backdrop-blur-xl"
+            className="p-4 sm:p-5 rounded-xl space-y-3.5 bg-[#080A0F]/60 "
             style={{ border: `1px solid ${T.hairline}` }}
           >
             <div className="flex items-center justify-between pb-2.5 border-b border-white/[0.055]">
               <div>
-                <h3 id="pr-architecture-heading" className="text-xs font-bold font-mono text-[#F8FAFC] uppercase tracking-wider flex items-center gap-2">
-                  <Layers className="h-3.5 w-3.5 text-[#818CF8]" />
+                <h3 id="pr-architecture-heading" className="text-xs font-bold font-mono text-[#F4F5F7] uppercase tracking-wider flex items-center gap-2">
+                  <Layers className="h-3.5 w-3.5 text-[#737DFF]" />
                   AFFECTED ARCHITECTURE & HOTSPOTS
                 </h3>
-                <p className="text-[10.5px] text-[#CBD5E1] font-sans mt-0.5">
+                <p className="text-[10.5px] text-[#C3C7D0] font-sans mt-0.5">
                   Subsystem boundaries, entry points, and high-coupling nodes touched by this diff.
                 </p>
               </div>
@@ -1296,24 +1513,24 @@ What specific architectural review focus, test gaps, and merge risks should be c
                 }}
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-[10.5px] font-bold text-[#F8FAFC] uppercase tracking-wider">
+                  <span className="text-[10.5px] font-bold text-[#F4F5F7] uppercase tracking-wider">
                     ENTRY POINTS CHANGED
                   </span>
                   <span
-                    className={`text-[9.5px] font-bold ${analysisResult.changed_entry_points.length > 0 ? 'text-[#FF758F]' : 'text-[#34D399]'
+                    className={`text-[9.5px] font-bold ${analysisResult.changed_entry_points.length > 0 ? 'text-[#FF758F]' : 'text-[#35D3A0]'
                       }`}
                   >
                     {analysisResult.changed_entry_points.length}
                   </span>
                 </div>
                 {analysisResult.changed_entry_points.length === 0 ? (
-                  <p className="text-[11px] text-[#94A3B8] font-sans">No public entry-point files modified.</p>
+                  <p className="text-[11px] text-[#818895] font-sans">No public entry-point files modified.</p>
                 ) : (
                   <ul className="space-y-1">
                     {analysisResult.changed_entry_points.map((file, idx) => (
                       <li key={idx} className="text-[11px] text-[#FF758F] truncate flex items-center justify-between">
                         <span className="truncate">{file}</span>
-                        <button type="button" onClick={() => openInGraph(file)} className="text-[#94A3B8] hover:text-[#F8FAFC]">
+                        <button type="button" onClick={() => openInImpact(file)} className="text-[#818895] hover:text-[#F4F5F7]" title="Inspect impact">
                           <ArrowUpRight className="h-3 w-3" />
                         </button>
                       </li>
@@ -1332,24 +1549,24 @@ What specific architectural review focus, test gaps, and merge risks should be c
                 }}
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-[10.5px] font-bold text-[#F8FAFC] uppercase tracking-wider">
+                  <span className="text-[10.5px] font-bold text-[#F4F5F7] uppercase tracking-wider">
                     CORE FILES CHANGED
                   </span>
                   <span
-                    className={`text-[9.5px] font-bold ${analysisResult.changed_core_files.length > 0 ? 'text-[#FCD34D]' : 'text-[#34D399]'
+                    className={`text-[9.5px] font-bold ${analysisResult.changed_core_files.length > 0 ? 'text-[#D8AE47]' : 'text-[#35D3A0]'
                       }`}
                   >
                     {analysisResult.changed_core_files.length}
                   </span>
                 </div>
                 {analysisResult.changed_core_files.length === 0 ? (
-                  <p className="text-[11px] text-[#94A3B8] font-sans">No core architectural modules modified.</p>
+                  <p className="text-[11px] text-[#818895] font-sans">No core architectural modules modified.</p>
                 ) : (
                   <ul className="space-y-1">
                     {analysisResult.changed_core_files.map((file, idx) => (
-                      <li key={idx} className="text-[11px] text-[#FCD34D] truncate flex items-center justify-between">
+                      <li key={idx} className="text-[11px] text-[#D8AE47] truncate flex items-center justify-between">
                         <span className="truncate">{file}</span>
-                        <button type="button" onClick={() => openInGraph(file)} className="text-[#94A3B8] hover:text-[#F8FAFC]">
+                        <button type="button" onClick={() => openInImpact(file)} className="text-[#818895] hover:text-[#F4F5F7]" title="Inspect impact">
                           <ArrowUpRight className="h-3 w-3" />
                         </button>
                       </li>
@@ -1368,24 +1585,24 @@ What specific architectural review focus, test gaps, and merge risks should be c
                 }}
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-[10.5px] font-bold text-[#F8FAFC] uppercase tracking-wider">
+                  <span className="text-[10.5px] font-bold text-[#F4F5F7] uppercase tracking-wider">
                     HIGH-COUPLING FILES
                   </span>
                   <span
-                    className={`text-[9.5px] font-bold ${analysisResult.changed_high_coupling_files.length > 0 ? 'text-[#FCD34D]' : 'text-[#34D399]'
+                    className={`text-[9.5px] font-bold ${analysisResult.changed_high_coupling_files.length > 0 ? 'text-[#D8AE47]' : 'text-[#35D3A0]'
                       }`}
                   >
                     {analysisResult.changed_high_coupling_files.length}
                   </span>
                 </div>
                 {analysisResult.changed_high_coupling_files.length === 0 ? (
-                  <p className="text-[11px] text-[#94A3B8] font-sans">No high-coupling nodes modified.</p>
+                  <p className="text-[11px] text-[#818895] font-sans">No high-coupling nodes modified.</p>
                 ) : (
                   <ul className="space-y-1">
                     {analysisResult.changed_high_coupling_files.map((file, idx) => (
-                      <li key={idx} className="text-[11px] text-[#FCD34D] truncate flex items-center justify-between">
+                      <li key={idx} className="text-[11px] text-[#D8AE47] truncate flex items-center justify-between">
                         <span className="truncate">{file}</span>
-                        <button type="button" onClick={() => openInGraph(file)} className="text-[#94A3B8] hover:text-[#F8FAFC]">
+                        <button type="button" onClick={() => openInImpact(file)} className="text-[#818895] hover:text-[#F4F5F7]" title="Inspect impact">
                           <ArrowUpRight className="h-3 w-3" />
                         </button>
                       </li>
@@ -1403,9 +1620,9 @@ What specific architectural review focus, test gaps, and merge risks should be c
                   className="p-3 rounded-lg flex items-center gap-2.5 text-xs font-mono"
                   style={{ background: T.surface, border: `1px dashed ${T.hairline}` }}
                 >
-                  <ShieldCheck className="h-4 w-4 text-[#34D399] shrink-0" />
-                  <span className="text-[#CBD5E1]">
-                    <strong className="text-[#34D399] uppercase font-bold">NO ARCHITECTURAL HOTSPOTS IMPACTED</strong> &mdash; The
+                  <ShieldCheck className="h-4 w-4 text-[#35D3A0] shrink-0" />
+                  <span className="text-[#C3C7D0]">
+                    <strong className="text-[#35D3A0] uppercase font-bold">NO ARCHITECTURAL HOTSPOTS IMPACTED</strong> &mdash; The
                     diff does not modify entry points, high-centrality files, or high-coupling modules.
                   </span>
                 </div>
@@ -1414,7 +1631,7 @@ What specific architectural review focus, test gaps, and merge risks should be c
             {/* Affected Subsystems */}
             {analysisResult.affected_components.length > 0 && (
               <div className="pt-1">
-                <span className="text-[10px] font-mono font-bold text-[#94A3B8] uppercase tracking-wider block mb-2">
+                <span className="text-[10px] font-mono font-bold text-[#818895] uppercase tracking-wider block mb-2">
                   AFFECTED SUBSYSTEMS ({analysisResult.affected_components.length})
                 </span>
                 <div className="flex items-center gap-2 flex-wrap">
@@ -1435,36 +1652,36 @@ What specific architectural review focus, test gaps, and merge risks should be c
           {/* ── ZONE 7: AFFECTED FILES REGISTRY (Section 12) ────────────────── */}
           <section
             aria-labelledby="pr-affected-files-heading"
-            className="p-4 sm:p-5 rounded-xl space-y-3.5 bg-gradient-to-b from-[#0D1220]/90 to-[#070A12]/95 backdrop-blur-xl"
+            className="p-4 sm:p-5 rounded-xl space-y-3.5 bg-[#080A0F]/60 "
             style={{ border: `1px solid ${T.hairline}` }}
           >
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-2.5 border-b border-white/[0.055]">
               <div>
-                <h3 id="pr-affected-files-heading" className="text-xs font-bold font-mono text-[#F8FAFC] uppercase tracking-wider flex items-center gap-2">
-                  <ListChecks className="h-3.5 w-3.5 text-[#818CF8]" />
+                <h3 id="pr-affected-files-heading" className="text-xs font-bold font-mono text-[#F4F5F7] uppercase tracking-wider flex items-center gap-2">
+                  <ListChecks className="h-3.5 w-3.5 text-[#737DFF]" />
                   AFFECTED FILES ({filteredFiles.length})
                 </h3>
-                <p className="text-[10.5px] text-[#CBD5E1] font-sans mt-0.5">
+                <p className="text-[10.5px] text-[#C3C7D0] font-sans mt-0.5">
                   Files modified in this PR or affected by downstream dependency propagation.
                 </p>
               </div>
 
               {/* Client-side Search */}
               <div className="relative min-w-[200px] sm:min-w-[240px]">
-                <Search className="h-3 w-3 text-[#94A3B8] absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <Search className="h-3 w-3 text-[#818895] absolute left-2.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={fileSearch}
                   onChange={(e) => setFileSearch(e.target.value)}
                   placeholder="Filter affected files..."
-                  className="w-full rounded-md pl-8 pr-7 py-1 text-xs font-mono text-[#F8FAFC] placeholder-[#64748B] focus:border-[#818CF8] focus-visible:outline-none transition-colors"
+                  className="w-full rounded-md pl-8 pr-7 py-1 text-xs font-mono text-[#F4F5F7] placeholder-[#64748B] focus:border-[#818CF8] focus-visible:outline-none transition-colors"
                   style={{ background: T.inputBg, border: `1px solid ${T.inputBorder}` }}
                 />
                 {fileSearch && (
                   <button
                     type="button"
                     onClick={() => setFileSearch('')}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-[#94A3B8] hover:text-[#F8FAFC]"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-[#818895] hover:text-[#F4F5F7]"
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -1474,9 +1691,9 @@ What specific architectural review focus, test gaps, and merge risks should be c
 
             {/* File Rows List */}
             {filteredFiles.length === 0 ? (
-              <div className="p-4 text-center rounded-lg text-xs font-mono text-[#CBD5E1] space-y-1" style={{ border: `1px solid ${T.hairline}`, background: T.surface }}>
+              <div className="p-4 text-center rounded-lg text-xs font-mono text-[#C3C7D0] space-y-1" style={{ border: `1px solid ${T.hairline}`, background: T.surface }}>
                 <p>No affected files matching &ldquo;{fileSearch}&rdquo;</p>
-                <button type="button" onClick={() => setFileSearch('')} className="text-[#818CF8] hover:underline">
+                <button type="button" onClick={() => setFileSearch('')} className="text-[#737DFF] hover:underline">
                   Clear filter
                 </button>
               </div>
@@ -1491,7 +1708,7 @@ What specific architectural review focus, test gaps, and merge risks should be c
                     <div
                       key={file.filename}
                       onClick={() => selectFile(file.filename)}
-                      className={`p-3 rounded-lg transition-all space-y-1.5 text-xs cursor-pointer ${isSelected ? 'border-[#818CF8]/50' : 'hover:border-white/[0.09] hover:bg-[#131A2E]'
+                      className={`p-3 rounded-lg transition-all space-y-1.5 text-xs cursor-pointer ${isSelected ? 'border-[#818CF8]/50' : 'hover:border-white/[0.09] hover:bg-white/[0.04]'
                         }`}
                       style={{
                         border: `1px solid ${isSelected ? 'rgba(129,140,248,0.5)' : T.hairline}`,
@@ -1502,7 +1719,7 @@ What specific architectural review focus, test gaps, and merge risks should be c
                     >
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
                         <div className="flex items-center gap-2 min-w-0">
-                          <span className="text-[10px] font-mono font-bold text-[#94A3B8] shrink-0">
+                          <span className="text-[10px] font-mono font-bold text-[#818895] shrink-0">
                             {String(idx + 1).padStart(2, '0')}
                           </span>
                           <span
@@ -1525,25 +1742,25 @@ What specific architectural review focus, test gaps, and merge risks should be c
                           <button
                             type="button"
                             onClick={(e) => handleCopy(e, file.filename)}
-                            className="text-[#94A3B8] hover:text-[#F8FAFC] p-0.5 shrink-0 transition-colors"
+                            className="text-[#818895] hover:text-[#F4F5F7] p-0.5 shrink-0 transition-colors"
                             title="Copy path"
                           >
-                            {copiedPath === file.filename ? <Check className="h-3 w-3 text-[#34D399]" /> : <Copy className="h-3 w-3" />}
+                            {copiedPath === file.filename ? <Check className="h-3 w-3 text-[#35D3A0]" /> : <Copy className="h-3 w-3" />}
                           </button>
                         </div>
 
                         <div className="flex items-center gap-2 shrink-0 font-mono text-[10px]">
-                          <span className="text-[#34D399] font-bold">+{file.additions}</span>
-                          <span className="text-[#94A3B8]">/</span>
+                          <span className="text-[#35D3A0] font-bold">+{file.additions}</span>
+                          <span className="text-[#818895]">/</span>
                           <span className="text-[#FF758F] font-bold">-{file.deletions}</span>
-                          <span className="px-1.5 py-0.5 rounded text-[#34D399]" style={{ background: T.elevated, border: '1px solid rgba(255,255,255,0.07)' }}>
+                          <span className="px-1.5 py-0.5 rounded text-[#35D3A0]" style={{ background: T.elevated, border: '1px solid rgba(255,255,255,0.07)' }}>
                             VERIFIED
                           </span>
                         </div>
                       </div>
 
                       <div className="flex items-center justify-between gap-3 text-xs">
-                        <div className="text-[11px] text-[#CBD5E1] font-sans leading-relaxed flex-1 truncate">
+                        <div className="text-[11px] text-[#C3C7D0] font-sans leading-relaxed flex-1 truncate">
                           Total {file.changes} line changes across AST body.
                         </div>
 
@@ -1552,22 +1769,11 @@ What specific architectural review focus, test gaps, and merge risks should be c
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              openInGraph(file.filename);
+                              openInImpact(file.filename);
                             }}
-                            className="text-[#CBD5E1] hover:text-[#818CF8] flex items-center gap-1 uppercase transition-colors"
+                            className="text-[#C3C7D0] hover:text-[#737DFF] flex items-center gap-1 uppercase transition-colors"
                           >
-                            <span>VIEW IN GRAPH</span>
-                            <ArrowUpRight className="h-3 w-3" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openInCallGraph(file.filename);
-                            }}
-                            className="text-[#CBD5E1] hover:text-[#818CF8] flex items-center gap-1 uppercase transition-colors"
-                          >
-                            <span>CALL GRAPH</span>
+                            <span>IMPACT</span>
                             <ArrowUpRight className="h-3 w-3" />
                           </button>
                           <button
@@ -1576,10 +1782,10 @@ What specific architectural review focus, test gaps, and merge risks should be c
                               e.stopPropagation();
                               openInChat(`Explain the blast radius of modifying ${file.filename} in PR #${analysisResult.pr_number}`);
                             }}
-                            className="text-[#CBD5E1] hover:text-[#818CF8] flex items-center gap-1 uppercase transition-colors"
+                            className="text-[#C3C7D0] hover:text-[#737DFF] flex items-center gap-1 uppercase transition-colors"
                           >
                             <span>CHAT</span>
-                            <Sparkles className="h-3 w-3 text-[#818CF8]" />
+                            <Sparkles className="h-3 w-3 text-[#737DFF]" />
                           </button>
                         </div>
                       </div>
@@ -1590,7 +1796,7 @@ What specific architectural review focus, test gaps, and merge risks should be c
                 {/* Progressive Disclosure Controls */}
                 {!isSearchActive && filteredFiles.length > 8 && (
                   <div className="pt-1.5 flex items-center justify-between text-xs font-mono">
-                    <span className="text-[#94A3B8]">
+                    <span className="text-[#818895]">
                       SHOWING {displayedFiles.length} OF {filteredFiles.length} AFFECTED FILES
                     </span>
                     <div className="flex items-center gap-2">
@@ -1598,7 +1804,7 @@ What specific architectural review focus, test gaps, and merge risks should be c
                         <button
                           type="button"
                           onClick={() => setFilesLimit((prev) => Math.min(prev + 8, filteredFiles.length))}
-                          className="px-3 py-1 rounded-md hover:bg-[#131A2E] text-[#F8FAFC] text-xs font-mono transition-colors flex items-center gap-1.5"
+                          className="px-3 py-1 rounded-md hover:bg-white/[0.04] text-[#F4F5F7] text-xs font-mono transition-colors flex items-center gap-1.5"
                           style={{ background: T.elevated, border: '1px solid rgba(255,255,255,0.07)' }}
                         >
                           <span>
@@ -1611,7 +1817,7 @@ What specific architectural review focus, test gaps, and merge risks should be c
                         <button
                           type="button"
                           onClick={() => setFilesLimit(8)}
-                          className="px-3 py-1 rounded-md hover:bg-[#131A2E] text-[#CBD5E1] hover:text-[#F8FAFC] text-xs font-mono transition-colors flex items-center gap-1.5"
+                          className="px-3 py-1 rounded-md hover:bg-white/[0.04] text-[#C3C7D0] hover:text-[#F4F5F7] text-xs font-mono transition-colors flex items-center gap-1.5"
                           style={{ background: T.elevated, border: '1px solid rgba(255,255,255,0.07)' }}
                         >
                           <span>COLLAPSE TO 8</span>
@@ -1628,16 +1834,16 @@ What specific architectural review focus, test gaps, and merge risks should be c
           {/* ── ZONE 8: TEST EXPOSURE (Section 13) ─────────────────────────── */}
           <section
             aria-labelledby="pr-test-exposure-heading"
-            className="p-4 sm:p-5 rounded-xl space-y-3.5 bg-gradient-to-b from-[#0D1220]/90 to-[#070A12]/95 backdrop-blur-xl"
+            className="p-4 sm:p-5 rounded-xl space-y-3.5 bg-[#080A0F]/60 "
             style={{ border: `1px solid ${T.hairline}` }}
           >
             <div className="flex items-center justify-between pb-2.5 border-b border-white/[0.055]">
               <div>
-                <h3 id="pr-test-exposure-heading" className="text-xs font-bold font-mono text-[#F8FAFC] uppercase tracking-wider flex items-center gap-2">
-                  <TestTube className="h-3.5 w-3.5 text-[#818CF8]" />
+                <h3 id="pr-test-exposure-heading" className="text-xs font-bold font-mono text-[#F4F5F7] uppercase tracking-wider flex items-center gap-2">
+                  <TestTube className="h-3.5 w-3.5 text-[#737DFF]" />
                   TEST EXPOSURE
                 </h3>
-                <p className="text-[10.5px] text-[#CBD5E1] font-sans mt-0.5">
+                <p className="text-[10.5px] text-[#C3C7D0] font-sans mt-0.5">
                   Evaluating whether tests were modified alongside application changes.
                 </p>
               </div>
@@ -1659,17 +1865,17 @@ What specific architectural review focus, test gaps, and merge risks should be c
                 {testExposure.changedTests.map((test, idx) => (
                   <div
                     key={idx}
-                    className="p-3 rounded-lg flex items-center justify-between gap-2 hover:bg-[#131A2E] transition-colors"
+                    className="p-3 rounded-lg flex items-center justify-between gap-2 hover:bg-white/[0.04] transition-colors"
                     style={{ background: T.surface, border: `1px solid ${T.hairline}` }}
                   >
                     <div className="flex items-center gap-2 truncate">
-                      <span className="text-[9px] font-bold text-[#34D399] px-1.5 py-0.5 rounded bg-[#34D399]/10 border border-[#34D399]/30 uppercase">
+                      <span className="text-[9px] font-bold text-[#35D3A0] px-1.5 py-0.5 rounded bg-[#34D399]/10 border border-[#34D399]/30 uppercase">
                         TEST FILE
                       </span>
                       <FilePath path={test.filename} tone="secondary" size="sm" />
                     </div>
                     <div className="flex items-center gap-2 text-[10px] shrink-0">
-                      <span className="text-[#34D399]">+{test.additions}</span>
+                      <span className="text-[#35D3A0]">+{test.additions}</span>
                       <span className="text-[#FF758F]">-{test.deletions}</span>
                     </div>
                   </div>
@@ -1680,12 +1886,12 @@ What specific architectural review focus, test gaps, and merge risks should be c
                 className="p-3.5 rounded-lg flex items-center gap-3 text-xs font-mono"
                 style={{ background: T.surface, border: `1px dashed ${T.hairline}` }}
               >
-                <ShieldAlert className="h-4 w-4 text-[#FCD34D] shrink-0" />
+                <ShieldAlert className="h-4 w-4 text-[#D8AE47] shrink-0" />
                 <div>
-                  <span className="font-mono text-xs font-bold text-[#FCD34D] uppercase block">
+                  <span className="font-mono text-xs font-bold text-[#D8AE47] uppercase block">
                     NO DIRECT TEST IMPACT DETECTED
                   </span>
-                  <p className="text-[11px] text-[#CBD5E1] font-sans mt-0.5">
+                  <p className="text-[11px] text-[#C3C7D0] font-sans mt-0.5">
                     No test files were modified in this pull request. If this PR alters behavioral contracts, dedicated regression tests should be added.
                   </p>
                 </div>
@@ -1696,16 +1902,16 @@ What specific architectural review focus, test gaps, and merge risks should be c
           {/* ── ZONE 9: RISK INTERPRETATION & EPISTEMIC NOTICE (14 & 15) ───── */}
           <section
             aria-labelledby="pr-interpretation-heading"
-            className="p-4 sm:p-5 rounded-xl space-y-3.5 bg-gradient-to-b from-[#0D1220]/90 to-[#070A12]/95 backdrop-blur-xl"
+            className="p-4 sm:p-5 rounded-xl space-y-3.5 bg-[#080A0F]/60 "
             style={{ border: `1px solid ${T.hairline}` }}
           >
             <div className="flex items-center justify-between pb-2.5 border-b border-white/[0.055]">
               <div>
-                <h3 id="pr-interpretation-heading" className="text-xs font-bold font-mono text-[#F8FAFC] uppercase tracking-wider flex items-center gap-2">
-                  <Cpu className="h-3.5 w-3.5 text-[#818CF8]" />
+                <h3 id="pr-interpretation-heading" className="text-xs font-bold font-mono text-[#F4F5F7] uppercase tracking-wider flex items-center gap-2">
+                  <Cpu className="h-3.5 w-3.5 text-[#737DFF]" />
                   RISK INTERPRETATION & EPISTEMIC NOTICE
                 </h3>
-                <p className="text-[10.5px] text-[#CBD5E1] font-sans mt-0.5">
+                <p className="text-[10.5px] text-[#C3C7D0] font-sans mt-0.5">
                   Forensic reasoning and static analysis boundaries.
                 </p>
               </div>
@@ -1714,10 +1920,10 @@ What specific architectural review focus, test gaps, and merge risks should be c
             {/* Two-Column Interpretation */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs font-sans">
               <div className="p-3.5 rounded-lg space-y-1.5" style={{ background: T.surface, border: `1px solid ${T.hairline}` }}>
-                <span className="text-[9.5px] font-mono font-bold text-[#818CF8] uppercase tracking-wider block">
+                <span className="text-[9.5px] font-mono font-bold text-[#737DFF] uppercase tracking-wider block">
                   WHY THIS RISK LEVEL
                 </span>
-                <p className="text-[#CBD5E1] leading-relaxed text-[11.5px]">
+                <p className="text-[#C3C7D0] leading-relaxed text-[11.5px]">
                   {analysisResult.risk_score <= 25
                     ? `The indexed dependency graph shows bounded downstream propagation (${analysisResult.impact_radius} reachable files at max depth ${analysisResult.max_depth}) and no critical entry point or core architecture violations.`
                     : analysisResult.risk_score <= 50
@@ -1727,10 +1933,10 @@ What specific architectural review focus, test gaps, and merge risks should be c
               </div>
 
               <div className="p-3.5 rounded-lg space-y-1.5" style={{ background: T.surface, border: `1px solid ${T.hairline}` }}>
-                <span className="text-[9.5px] font-mono font-bold text-[#818CF8] uppercase tracking-wider block">
+                <span className="text-[9.5px] font-mono font-bold text-[#737DFF] uppercase tracking-wider block">
                   WHAT THIS MEANS
                 </span>
-                <p className="text-[#CBD5E1] leading-relaxed text-[11.5px]">
+                <p className="text-[#C3C7D0] leading-relaxed text-[11.5px]">
                   {analysisResult.risk_score <= 25
                     ? 'Standard peer review and automated CI validation are sufficient for this change.'
                     : analysisResult.risk_score <= 50
@@ -1745,11 +1951,11 @@ What specific architectural review focus, test gaps, and merge risks should be c
               className="p-3 rounded-lg space-y-1 text-xs font-mono"
               style={{ background: 'rgba(129,140,248,0.06)', border: '1px solid rgba(129,140,248,0.2)' }}
             >
-              <div className="flex items-center gap-2 text-[#818CF8] font-bold uppercase text-[10px]">
+              <div className="flex items-center gap-2 text-[#737DFF] font-bold uppercase text-[10px]">
                 <HelpCircle className="h-3.5 w-3.5 shrink-0" />
                 <span>STATIC ANALYSIS &ne; COMPLETE RUNTIME RISK</span>
               </div>
-              <p className="text-[10.5px] text-[#CBD5E1] font-sans leading-relaxed">
+              <p className="text-[10.5px] text-[#C3C7D0] font-sans leading-relaxed">
                 Static AST analysis cannot fully establish dynamic imports, reflection, runtime registration, external consumer contracts, or feature-flag branches. Treat this analysis as a structural baseline.
               </p>
             </div>
@@ -1759,15 +1965,15 @@ What specific architectural review focus, test gaps, and merge risks should be c
           {engineeringVerdict && (
             <section
               aria-labelledby="pr-verdict-heading"
-              className="p-4 sm:p-5 rounded-xl space-y-3.5 bg-gradient-to-b from-[#0D1220]/90 to-[#070A12]/95 backdrop-blur-xl"
+              className="p-4 sm:p-5 rounded-xl space-y-3.5 bg-[#080A0F]/60 "
               style={{ border: `1px solid ${T.hairline}` }}
             >
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-2.5 border-b border-white/[0.055]">
                 <div>
-                  <span className="text-[9.5px] font-mono font-bold text-[#818CF8] uppercase tracking-widest block">
+                  <span className="text-[9.5px] font-mono font-bold text-[#737DFF] uppercase tracking-widest block">
                     DECISION LAYER
                   </span>
-                  <h3 id="pr-verdict-heading" className="font-mono text-sm font-bold text-[#F8FAFC] mt-0.5">
+                  <h3 id="pr-verdict-heading" className="font-mono text-sm font-bold text-[#F4F5F7] mt-0.5">
                     ENGINEERING VERDICT
                   </h3>
                 </div>
@@ -1785,32 +1991,32 @@ What specific architectural review focus, test gaps, and merge risks should be c
               </div>
 
               {/* Compact Evidence Row */}
-              <div className="flex items-center gap-2 flex-wrap text-[10.5px] font-mono text-[#CBD5E1]">
-                <span className="text-[#F8FAFC] font-bold">
+              <div className="flex items-center gap-2 flex-wrap text-[10.5px] font-mono text-[#C3C7D0]">
+                <span className="text-[#F4F5F7] font-bold">
                   {analysisResult.risk_score} / 100 ({analysisResult.risk_level} RISK)
                 </span>
-                <span className="text-[#94A3B8]">&middot;</span>
-                <span className="text-[#818CF8] font-bold">{analysisResult.changed_files.length} FILES CHANGED</span>
-                <span className="text-[#94A3B8]">&middot;</span>
-                <span className="text-[#FCD34D] font-bold">{analysisResult.impact_radius} DOWNSTREAM REACH</span>
-                <span className="text-[#94A3B8]">&middot;</span>
-                <span className={testExposure?.hasDirectTests ? 'text-[#34D399] font-bold' : 'text-[#94A3B8]'}>
+                <span className="text-[#818895]">&middot;</span>
+                <span className="text-[#737DFF] font-bold">{analysisResult.changed_files.length} FILES CHANGED</span>
+                <span className="text-[#818895]">&middot;</span>
+                <span className="text-[#D8AE47] font-bold">{analysisResult.impact_radius} DOWNSTREAM REACH</span>
+                <span className="text-[#818895]">&middot;</span>
+                <span className={testExposure?.hasDirectTests ? 'text-[#35D3A0] font-bold' : 'text-[#818895]'}>
                   {testExposure?.hasDirectTests ? 'TESTS COVERED' : 'NO DIRECT TESTS'}
                 </span>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1 text-xs font-mono">
                 <div className="p-3 rounded-lg space-y-1" style={{ background: T.surface, border: `1px solid ${T.hairline}` }}>
-                  <span className="text-[9px] font-bold text-[#94A3B8] uppercase block">WHY</span>
-                  <p className="text-[11px] text-[#CBD5E1] font-sans leading-relaxed">{engineeringVerdict.why}</p>
+                  <span className="text-[9px] font-bold text-[#818895] uppercase block">WHY</span>
+                  <p className="text-[11px] text-[#C3C7D0] font-sans leading-relaxed">{engineeringVerdict.why}</p>
                 </div>
                 <div className="p-3 rounded-lg space-y-1" style={{ background: T.surface, border: `1px solid ${T.hairline}` }}>
-                  <span className="text-[9px] font-bold text-[#94A3B8] uppercase block">WHAT TO REVIEW</span>
-                  <p className="text-[11px] text-[#CBD5E1] font-sans leading-relaxed">{engineeringVerdict.reviewFocus}</p>
+                  <span className="text-[9px] font-bold text-[#818895] uppercase block">WHAT TO REVIEW</span>
+                  <p className="text-[11px] text-[#C3C7D0] font-sans leading-relaxed">{engineeringVerdict.reviewFocus}</p>
                 </div>
                 <div className="p-3 rounded-lg space-y-1" style={{ background: T.surface, border: `1px solid ${T.hairline}` }}>
-                  <span className="text-[9px] font-bold text-[#94A3B8] uppercase block">NEXT ACTION</span>
-                  <p className="text-[11px] text-[#CBD5E1] font-sans leading-relaxed">{engineeringVerdict.nextAction}</p>
+                  <span className="text-[9px] font-bold text-[#818895] uppercase block">NEXT ACTION</span>
+                  <p className="text-[11px] text-[#C3C7D0] font-sans leading-relaxed">{engineeringVerdict.nextAction}</p>
                 </div>
               </div>
             </section>
@@ -1828,14 +2034,14 @@ What specific architectural review focus, test gaps, and merge risks should be c
           >
             <div className="flex items-center gap-2 flex-wrap font-mono text-xs">
               {selectedFile && (
-                <div className="px-2 py-1 rounded text-[10.5px] font-mono text-[#CBD5E1] flex items-center gap-1.5 border border-white/[0.07] bg-[#050609] max-w-[220px] sm:max-w-xs truncate">
-                  <span className="text-[9px] uppercase text-[#818CF8] font-bold shrink-0">SELECTED:</span>
-                  <span className="truncate text-[#F8FAFC]">{selectedFile}</span>
+                <div className="px-2 py-1 rounded text-[10.5px] font-mono text-[#C3C7D0] flex items-center gap-1.5 border border-white/[0.07] bg-[#050609] max-w-[220px] sm:max-w-xs truncate">
+                  <span className="text-[9px] uppercase text-[#737DFF] font-bold shrink-0">SELECTED:</span>
+                  <span className="truncate text-[#F4F5F7]">{selectedFile}</span>
                 </div>
               )}
               <button
                 type="button"
-                onClick={openInImpact}
+                onClick={() => openInImpact()}
                 className="px-3 py-1.5 rounded-md bg-[#818CF8] hover:bg-[#A5B4FC] active:bg-[#6366F1] border border-white/10 text-white text-xs font-bold font-mono transition-colors shadow-[0_0_16px_rgba(129,140,248,0.2)] flex items-center gap-1.5"
               >
                 <span>VIEW IMPACT ANALYSIS</span>
@@ -1843,35 +2049,17 @@ What specific architectural review focus, test gaps, and merge risks should be c
               </button>
               <button
                 type="button"
-                onClick={() => openInGraph(selectedFile || undefined)}
-                className="px-3 py-1.5 rounded-md hover:bg-[#131A2E] text-[#CBD5E1] hover:text-[#F8FAFC] flex items-center gap-1 transition-colors"
-                style={{ background: T.elevated, border: '1px solid rgba(255,255,255,0.07)' }}
-              >
-                <span>FILE GRAPH</span>
-                <ArrowUpRight className="h-3 w-3" />
-              </button>
-              <button
-                type="button"
-                onClick={() => openInCallGraph(selectedFile || undefined)}
-                className="px-3 py-1.5 rounded-md hover:bg-[#131A2E] text-[#CBD5E1] hover:text-[#F8FAFC] flex items-center gap-1 transition-colors"
-                style={{ background: T.elevated, border: '1px solid rgba(255,255,255,0.07)' }}
-              >
-                <span>CALL GRAPH</span>
-                <ArrowUpRight className="h-3 w-3" />
-              </button>
-              <button
-                type="button"
                 onClick={() => openInChat(selectedFile ? `Assess risk of modifying ${selectedFile} in PR #${analysisResult.pr_number}` : undefined)}
-                className="px-3 py-1.5 rounded-md hover:bg-[#131A2E] text-[#CBD5E1] hover:text-[#F8FAFC] flex items-center gap-1 transition-colors"
+                className="px-3 py-1.5 rounded-md hover:bg-white/[0.04] text-[#C3C7D0] hover:text-[#F4F5F7] flex items-center gap-1 transition-colors"
                 style={{ background: T.elevated, border: '1px solid rgba(255,255,255,0.07)' }}
               >
                 <span>OPEN IN CHAT</span>
-                <Sparkles className="h-3 w-3 text-[#818CF8]" />
+                <Sparkles className="h-3 w-3 text-[#737DFF]" />
               </button>
               <button
                 type="button"
                 onClick={() => handleSubmit()}
-                className="px-3 py-1.5 rounded-md hover:bg-[#131A2E] text-[#CBD5E1] hover:text-[#F8FAFC] flex items-center gap-1 transition-colors"
+                className="px-3 py-1.5 rounded-md hover:bg-white/[0.04] text-[#C3C7D0] hover:text-[#F4F5F7] flex items-center gap-1 transition-colors"
                 style={{ background: T.elevated, border: '1px solid rgba(255,255,255,0.07)' }}
               >
                 <RefreshCw className="h-3 w-3" />
@@ -1880,7 +2068,7 @@ What specific architectural review focus, test gaps, and merge risks should be c
               <button
                 type="button"
                 onClick={resetToNewPR}
-                className="px-3 py-1.5 rounded-md hover:bg-[#131A2E] text-[#CBD5E1] hover:text-[#F8FAFC] flex items-center gap-1 transition-colors"
+                className="px-3 py-1.5 rounded-md hover:bg-white/[0.04] text-[#C3C7D0] hover:text-[#F4F5F7] flex items-center gap-1 transition-colors"
                 style={{ background: T.elevated, border: '1px solid rgba(255,255,255,0.07)' }}
               >
                 <Plus className="h-3 w-3" />
@@ -1888,6 +2076,8 @@ What specific architectural review focus, test gaps, and merge risks should be c
               </button>
             </div>
           </div>
+            </>
+          )}
         </div>
       )}
     </div>

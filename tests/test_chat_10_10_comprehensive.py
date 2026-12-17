@@ -584,14 +584,7 @@ def test_intent_router_dispatches_extended_intelligence():
     assert r_dead.has_data is True
     assert "src/unused.py" in r_dead.structured_context
 
-    # 2. GIT_HISTORY intent
-    r_git = router.route(
-        "owner/repo", "Show git churn", IntentResult(intent=Intent.GIT_HISTORY)
-    )
-    assert r_git.has_data is True
-    assert "src/hotspot.py" in r_git.structured_context
-
-    # 3. HEALTH intent
+    # 2. HEALTH intent
     r_health = router.route(
         "owner/repo", "What is the health score?", IntentResult(intent=Intent.HEALTH)
     )

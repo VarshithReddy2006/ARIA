@@ -3,13 +3,17 @@
 import concurrent.futures
 import numpy as np
 
+from core.config import settings
 from services.embedding_service import (
     EmbeddingService,
     ONNXEmbeddingBackend,
     PyTorchEmbeddingBackend,
     _get_backend,
     _clear_l1_cache,
+    _infer_embedding_dim,
 )
+
+EXPECTED_DIM = _infer_embedding_dim(settings.embedding_model)
 
 
 def test_pytorch_backend_init():
@@ -19,7 +23,7 @@ def test_pytorch_backend_init():
     embs = backend.encode(texts, normalize_embeddings=True)
 
     assert isinstance(embs, np.ndarray)
-    assert embs.shape == (2, 384)
+    assert embs.shape == (2, EXPECTED_DIM)
     assert np.all(np.isfinite(embs))
     # Check L2 normalization
     norms = np.linalg.norm(embs, axis=1)
@@ -33,7 +37,7 @@ def test_onnx_fp32_backend_init():
     embs = backend.encode(texts, normalize_embeddings=True)
 
     assert isinstance(embs, np.ndarray)
-    assert embs.shape == (2, 384)
+    assert embs.shape == (2, EXPECTED_DIM)
     assert np.all(np.isfinite(embs))
     norms = np.linalg.norm(embs, axis=1)
     np.testing.assert_allclose(norms, [1.0, 1.0], atol=1e-5)
@@ -46,7 +50,7 @@ def test_onnx_int8_backend_init():
     embs = backend.encode(texts, normalize_embeddings=True)
 
     assert isinstance(embs, np.ndarray)
-    assert embs.shape == (2, 384)
+    assert embs.shape == (2, EXPECTED_DIM)
     assert np.all(np.isfinite(embs))
     norms = np.linalg.norm(embs, axis=1)
     np.testing.assert_allclose(norms, [1.0, 1.0], atol=1e-5)
@@ -87,8 +91,8 @@ def test_embedding_service_with_onnx():
     embs = svc.generate_embeddings(chunks, stats=stats)
 
     assert len(embs) == 2
-    assert len(embs[0]) == 384
-    assert len(embs[1]) == 384
+    assert len(embs[0]) == EXPECTED_DIM
+    assert len(embs[1]) == EXPECTED_DIM
     assert stats["cache_misses"] == 2
     assert stats["cache_hits"] == 0
 
@@ -107,7 +111,7 @@ def test_backend_fallback_on_invalid():
     backend = _get_backend(backend_override="invalid_backend_name")
     assert backend is not None
     embs = backend.encode(["test text"])
-    assert embs.shape == (1, 384)
+    assert embs.shape == (1, EXPECTED_DIM)
 
 
 def test_concurrent_embedding_service_thread_safety():
@@ -129,7 +133,7 @@ def test_concurrent_embedding_service_thread_safety():
     for res in results:
         assert len(res) == 5
         for vec in res:
-            assert len(vec) == 384
+            assert len(vec) == EXPECTED_DIM
             assert np.all(np.isfinite(vec))
 
 
