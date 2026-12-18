@@ -68,5 +68,10 @@ jobs:
         generate_release_notes: true
         draft: false
         prerelease: false
+        files: |
+          docker-compose.yml
+          Dockerfile.api
+          Dockerfile.frontend
+          .env.example
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
