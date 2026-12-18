@@ -98,7 +98,7 @@ class TestPipelineTelemetryAndResilience:
                 "is_entry_point": False,
             },
         ]
-        embeddings = [[0.1] * 384, [0.2] * 384]
+        embeddings = [[0.1] * store.vector_size, [0.2] * store.vector_size]
 
         # First indexing
         staged_1 = store.stage_repository_batch(repo_name, version, chunks, embeddings)
